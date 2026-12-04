@@ -1,12 +1,13 @@
 openapi: 3.1.0
 info:
   title: Stratos eBPF Mesh Kernel API
-  version: 1.0.0
+  version: 2.0.0
   description: >
-    Deterministic Linux kernel networking physics API modeling Cilium eBPF Sockmap
+    Deterministic Linux kernel networking & runtime security API modeling Cilium eBPF Sockmap
     (BPF_PROG_TYPE_SK_MSG) vs Istio Envoy Sidecar datapaths, pre-sk_buff XDP_DROP DDoS
     mitigation vs iptables netfilter collapse thresholds, static Linux eBPF bytecode
-    verifier safety invariants, and 99Hz BPF_MAP_TYPE_RINGBUF CPU flamegraph profiles.
+    verifier safety invariants, 99Hz BPF_MAP_TYPE_RINGBUF CPU flamegraph profiles, and
+    Cilium Tetragon in-kernel TracingPolicy syscall enforcement.
   contact:
     name: Truong Van Tinh
     url: https://github.com/tvt987/stratos-ebpf-mesh
@@ -35,10 +36,10 @@ paths:
                     example: stratos-ebpf-kernel
                   kernel_model:
                     type: string
-                    example: linux-6.8-ebpf-xdp-sockmap
+                    example: linux-6.8-ebpf-xdp-sockmap-tetragon
                   version:
                     type: string
-                    example: 1.0.0
+                    example: 2.0.0
   /api/v1/mesh/compare:
     post:
       summary: Compare Cilium eBPF Sockmap vs Istio Envoy Sidecar datapath latency & memory
@@ -127,6 +128,53 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FlamegraphResponse"
+  /api/v1/tetragon/presets:
+    get:
+      summary: Retrieve built-in Tetragon runtime syscall exploit and benign presets
+      operationId: getTetragonPresets
+      responses:
+        "200":
+          description: Map of runtime security scenario presets
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: object
+  /api/v1/tetragon/evaluate:
+    post:
+      summary: Evaluate a container syscall event against a Cilium Tetragon TracingPolicy
+      operationId: evaluateTetragonSyscall
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TetragonEvalRequest"
+      responses:
+        "200":
+          description: In-kernel SIGKILL verdict, kill-chain timeline, MITRE ATT&CK mapping, and TracingPolicy YAML
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TetragonEvalResponse"
+  /api/v1/tetragon/audit-suite:
+    post:
+      summary: Execute 6-probe Zero-Trust Kubernetes runtime audit suite against a Tetragon TracingPolicy
+      operationId: runTetragonAuditSuite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TetragonPolicyConfig"
+      responses:
+        "200":
+          description: Aggregate Zero-Trust posture score (0-100), compliance grade, per-probe verdicts, and TracingPolicy YAML
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TetragonAuditSuiteResponse"
 components:
   schemas:
     MeshCompareRequest:
@@ -519,3 +567,210 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/FlamegraphSpan"
+    TetragonPolicyConfig:
+      type: object
+      properties:
+        namespace:
+          type: string
+          default: prod-payments
+        pod_selector:
+          type: string
+          default: app=ledger-core
+        enforcement_mode:
+          type: string
+          enum: [enforce_sigkill, audit_only, userspace_falco]
+          default: enforce_sigkill
+        block_shell_spawn:
+          type: boolean
+          default: true
+        block_sensitive_files:
+          type: boolean
+          default: true
+        block_non_allowlisted_egress:
+          type: boolean
+          default: true
+        block_ptrace:
+          type: boolean
+          default: true
+        allowed_egress_cidrs:
+          type: array
+          items:
+            type: string
+        allowlisted_binaries:
+          type: array
+          items:
+            type: string
+        sensitive_paths:
+          type: array
+          items:
+            type: string
+    TetragonSyscallEvent:
+      type: object
+      properties:
+        scenario_id:
+          type: string
+        syscall:
+          type: string
+          enum: [execve, openat, tcp_connect, ptrace]
+        pod_name:
+          type: string
+        namespace:
+          type: string
+        parent_binary:
+          type: string
+        binary_path:
+          type: string
+        target_resource:
+          type: string
+        process_uid:
+          type: integer
+          minimum: 0
+          maximum: 65535
+        container_privileged:
+          type: boolean
+    TetragonEvalRequest:
+      type: object
+      properties:
+        policy:
+          $ref: "#/components/schemas/TetragonPolicyConfig"
+        event:
+          $ref: "#/components/schemas/TetragonSyscallEvent"
+    KillChainStage:
+      type: object
+      required: [stage_id, label, domain, timestamp_us, status, detail]
+      properties:
+        stage_id:
+          type: string
+        label:
+          type: string
+        domain:
+          type: string
+          enum: [userspace_container, kernel_syscall, tetragon_ebpf, kernel_enforcement, userspace_agent]
+        timestamp_us:
+          type: number
+        status:
+          type: string
+          enum: [EXECUTED, INTERCEPTED, TERMINATED, BYPASSED, BREACHED]
+        detail:
+          type: string
+    TetragonEvalResponse:
+      type: object
+      required:
+        - event
+        - policy
+        - verdict
+        - matched_rule_id
+        - kernel_hook
+        - enforcement_action
+        - mitre_attack_id
+        - severity
+        - kernel_decision_us
+        - prevented_before_userspace_return
+        - blast_radius_score
+        - kill_chain_timeline
+        - tracing_policy_yaml
+        - summary
+      properties:
+        event:
+          $ref: "#/components/schemas/TetragonSyscallEvent"
+        policy:
+          $ref: "#/components/schemas/TetragonPolicyConfig"
+        verdict:
+          type: string
+          enum: [SIGKILL_BLOCKED, AUDIT_ALERT_LEAKED, USERSPACE_RACE_BREACH, ALLOWED]
+        matched_rule_id:
+          type: string
+        kernel_hook:
+          type: string
+        enforcement_action:
+          type: string
+          enum: [Sigkill, Post, UserspaceKillDelayed, Allow]
+        mitre_attack_id:
+          type: string
+        severity:
+          type: string
+          enum: [CRITICAL, HIGH, MEDIUM, INFO]
+        kernel_decision_us:
+          type: number
+        prevented_before_userspace_return:
+          type: boolean
+        blast_radius_score:
+          type: integer
+        kill_chain_timeline:
+          type: array
+          items:
+            $ref: "#/components/schemas/KillChainStage"
+        tracing_policy_yaml:
+          type: string
+        summary:
+          type: string
+    TetragonAuditScenarioSummary:
+      type: object
+      required:
+        - scenario_id
+        - title
+        - syscall
+        - is_threat
+        - verdict
+        - mitre_attack_id
+        - prevented_before_userspace_return
+        - kernel_decision_us
+        - blast_radius_score
+      properties:
+        scenario_id:
+          type: string
+        title:
+          type: string
+        syscall:
+          type: string
+          enum: [execve, openat, tcp_connect, ptrace]
+        is_threat:
+          type: boolean
+        verdict:
+          type: string
+          enum: [SIGKILL_BLOCKED, AUDIT_ALERT_LEAKED, USERSPACE_RACE_BREACH, ALLOWED]
+        mitre_attack_id:
+          type: string
+        prevented_before_userspace_return:
+          type: boolean
+        kernel_decision_us:
+          type: number
+        blast_radius_score:
+          type: integer
+    TetragonAuditSuiteResponse:
+      type: object
+      required:
+        - policy
+        - total_probes
+        - threats_tested
+        - threats_blocked_in_kernel
+        - threats_leaked
+        - benign_allowed
+        - zero_trust_posture_score
+        - compliance_grade
+        - results
+        - tracing_policy_yaml
+      properties:
+        policy:
+          $ref: "#/components/schemas/TetragonPolicyConfig"
+        total_probes:
+          type: integer
+        threats_tested:
+          type: integer
+        threats_blocked_in_kernel:
+          type: integer
+        threats_leaked:
+          type: integer
+        benign_allowed:
+          type: integer
+        zero_trust_posture_score:
+          type: integer
+        compliance_grade:
+          type: string
+          enum: [HARDENED, PARTIAL, EXPOSED]
+        results:
+          type: array
+          items:
+            $ref: "#/components/schemas/TetragonAuditScenarioSummary"
+        tracing_policy_yaml:
+          type: string

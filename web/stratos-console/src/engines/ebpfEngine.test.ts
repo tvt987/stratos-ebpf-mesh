@@ -2,13 +2,19 @@ import { describe, expect, it } from "vitest";
 import {
   EBPF_PROGRAM_PRESETS,
   MAX_BPF_STACK_BYTES,
+  TETRAGON_ATTACK_PRESETS,
   compareServiceMesh,
+  evaluateTetragonSyscall,
   generateCiliumPolicyYaml,
   generateFlamegraph,
+  generateTetragonTracingPolicyYaml,
   generateXdpProgramSource,
+  isIpv4InCidrs,
+  runTetragonAuditSuite,
   simulateXdpDdos,
   verifyEbpfProgram,
 } from "./ebpfEngine";
+import { DICTIONARIES } from "../i18n";
 
 describe("Service Mesh Datapath Physics (Cilium eBPF Sockmap vs Istio Sidecar)", () => {
   it("calibrates default baseline to ~0.18ms eBPF vs ~2.41ms Istio Sidecar", () => {
@@ -261,5 +267,181 @@ describe("CPU Ring-Buffer Flamegraph & Policy Export Generators", () => {
     const check = verifyEbpfProgram({ program_name: "exported_xdp.bpf.c", source_code: src });
     expect(check.verdict).toBe("PASS");
     expect(src).toContain("return XDP_DROP;");
+  });
+});
+
+describe("Tetragon Runtime Syscall Guard & Zero-Trust K8s Audit (v2.0)", () => {
+  it("blocks container breakout execve(/bin/sh) synchronously with SIGKILL before userspace return", () => {
+    const res = evaluateTetragonSyscall({
+      policy: { enforcement_mode: "enforce_sigkill" },
+      event: TETRAGON_ATTACK_PRESETS.container_breakout_execve.event,
+    });
+    expect(res.verdict).toBe("SIGKILL_BLOCKED");
+    expect(res.matched_rule_id).toBe("TETRAGON_RULE_EXECVE_SHELL_ESCAPE");
+    expect(res.kernel_hook).toBe("kprobe/__x64_sys_execve");
+    expect(res.enforcement_action).toBe("Sigkill");
+    expect(res.prevented_before_userspace_return).toBe(true);
+    expect(res.blast_radius_score).toBe(0);
+    expect(res.kernel_decision_us).toBeLessThan(1.0);
+  });
+
+  it("blocks /etc/shadow credential read via lsm/file_open (security_file_open)", () => {
+    const res = evaluateTetragonSyscall({
+      policy: { enforcement_mode: "enforce_sigkill" },
+      event: TETRAGON_ATTACK_PRESETS.etc_shadow_credential_read.event,
+    });
+    expect(res.verdict).toBe("SIGKILL_BLOCKED");
+    expect(res.matched_rule_id).toBe("TETRAGON_RULE_FILE_SHADOW_CRED_READ");
+    expect(res.mitre_attack_id).toContain("T1003.008");
+    expect(res.prevented_before_userspace_return).toBe(true);
+    expect(res.blast_radius_score).toBe(0);
+  });
+
+  it("blocks reverse shell tcp_connect to non-allowlisted external CIDR", () => {
+    const res = evaluateTetragonSyscall({
+      policy: {
+        enforcement_mode: "enforce_sigkill",
+        allowed_egress_cidrs: ["10.96.0.0/12", "10.244.0.0/16"],
+      },
+      event: TETRAGON_ATTACK_PRESETS.reverse_shell_egress_cidr.event,
+    });
+    expect(res.verdict).toBe("SIGKILL_BLOCKED");
+    expect(res.matched_rule_id).toBe("TETRAGON_RULE_EGRESS_NON_ALLOWLIST_CIDR");
+    expect(res.kernel_hook).toBe("kprobe/tcp_connect");
+    expect(res.prevented_before_userspace_return).toBe(true);
+  });
+
+  it("allows benign internal cluster DB tcp_connect inside allowlisted CIDR", () => {
+    const res = evaluateTetragonSyscall({
+      policy: {
+        enforcement_mode: "enforce_sigkill",
+        allowed_egress_cidrs: ["10.96.0.0/12", "10.244.0.0/16"],
+      },
+      event: TETRAGON_ATTACK_PRESETS.benign_postgres_egress.event,
+    });
+    expect(res.verdict).toBe("ALLOWED");
+    expect(res.enforcement_action).toBe("Allow");
+    expect(res.blast_radius_score).toBe(0);
+  });
+
+  it("blocks ptrace process injection with SIGKILL in kernel", () => {
+    const res = evaluateTetragonSyscall({
+      policy: { enforcement_mode: "enforce_sigkill" },
+      event: TETRAGON_ATTACK_PRESETS.ptrace_process_injection.event,
+    });
+    expect(res.verdict).toBe("SIGKILL_BLOCKED");
+    expect(res.matched_rule_id).toBe("TETRAGON_RULE_PTRACE_INJECTION");
+    expect(res.mitre_attack_id).toContain("T1055.008");
+    expect(res.prevented_before_userspace_return).toBe(true);
+  });
+
+  it("blocks Kubernetes ServiceAccount JWT token theft (T1552.007)", () => {
+    const res = evaluateTetragonSyscall({
+      policy: { enforcement_mode: "enforce_sigkill" },
+      event: TETRAGON_ATTACK_PRESETS.k8s_sa_token_exfil.event,
+    });
+    expect(res.verdict).toBe("SIGKILL_BLOCKED");
+    expect(res.matched_rule_id).toBe("TETRAGON_RULE_K8S_SA_TOKEN_EXFIL");
+    expect(res.mitre_attack_id).toContain("T1552.007");
+  });
+
+  it("exposes syscall leak in audit_only mode (Post without Sigkill)", () => {
+    const res = evaluateTetragonSyscall({
+      policy: { enforcement_mode: "audit_only" },
+      event: TETRAGON_ATTACK_PRESETS.etc_shadow_credential_read.event,
+    });
+    expect(res.verdict).toBe("AUDIT_ALERT_LEAKED");
+    expect(res.prevented_before_userspace_return).toBe(false);
+    expect(res.blast_radius_score).toBeGreaterThanOrEqual(85);
+    expect(res.kill_chain_timeline.some((s) => s.status === "BREACHED")).toBe(true);
+  });
+
+  it("demonstrates >20ms async TOCTOU race breach under legacy userspace_falco mode", () => {
+    const res = evaluateTetragonSyscall({
+      policy: { enforcement_mode: "userspace_falco" },
+      event: TETRAGON_ATTACK_PRESETS.container_breakout_execve.event,
+    });
+    expect(res.verdict).toBe("USERSPACE_RACE_BREACH");
+    expect(res.prevented_before_userspace_return).toBe(false);
+    expect(res.kernel_decision_us).toBeGreaterThan(20_000);
+    expect(res.blast_radius_score).toBeGreaterThanOrEqual(65);
+  });
+
+  it("scores 100/HARDENED under full SIGKILL suite and degrades when guards disabled", () => {
+    const hardened = runTetragonAuditSuite({ enforcement_mode: "enforce_sigkill" });
+    expect(hardened.total_probes).toBe(6);
+    expect(hardened.threats_blocked_in_kernel).toBe(5);
+    expect(hardened.benign_allowed).toBe(1);
+    expect(hardened.zero_trust_posture_score).toBe(100);
+    expect(hardened.compliance_grade).toBe("HARDENED");
+
+    const partial = runTetragonAuditSuite({ enforcement_mode: "enforce_sigkill", block_ptrace: false });
+    expect(partial.zero_trust_posture_score).toBe(82);
+    expect(partial.compliance_grade).toBe("PARTIAL");
+
+    const exposed = runTetragonAuditSuite({ enforcement_mode: "audit_only" });
+    expect(exposed.zero_trust_posture_score).toBe(40);
+    expect(exposed.compliance_grade).toBe("EXPOSED");
+  });
+
+  it("generates valid cilium.io/v1alpha1 TracingPolicyNamespaced YAML with kprobes", () => {
+    const yaml = generateTetragonTracingPolicyYaml({
+      namespace: "prod-clearing",
+      pod_selector: "app=settlement-api",
+      enforcement_mode: "enforce_sigkill",
+      allowed_egress_cidrs: ["10.120.0.0/16"],
+    });
+    expect(yaml).toContain("apiVersion: cilium.io/v1alpha1");
+    expect(yaml).toContain("kind: TracingPolicyNamespaced");
+    expect(yaml).toContain("namespace: prod-clearing");
+    expect(yaml).toContain("app: settlement-api");
+    expect(yaml).toContain("action: Sigkill");
+    expect(yaml).toContain("__x64_sys_execve");
+    expect(yaml).toContain("security_file_open");
+    expect(yaml).toContain("tcp_connect");
+    expect(yaml).toContain("__x64_sys_ptrace");
+    expect(yaml).toContain("10.120.0.0/16");
+  });
+
+  it("matches IPv4 CIDR bitmasks accurately across edge prefixes", () => {
+    expect(isIpv4InCidrs("10.96.14.22", ["10.96.0.0/12"])).toBe(true);
+    expect(isIpv4InCidrs("10.111.255.254", ["10.96.0.0/12"])).toBe(true);
+    expect(isIpv4InCidrs("10.112.0.1", ["10.96.0.0/12"])).toBe(false);
+    expect(isIpv4InCidrs("185.220.101.42", ["10.96.0.0/12", "10.244.0.0/16"])).toBe(false);
+    expect(isIpv4InCidrs("192.168.1.5", ["192.168.1.5/32"])).toBe(true);
+    expect(isIpv4InCidrs("999.1.1.1", ["0.0.0.0/0"])).toBe(false);
+  });
+
+  it("passes #pragma unroll bounded loop in static eBPF verifier", () => {
+    const res = verifyEbpfProgram({
+      program_name: "unroll.bpf.c",
+      source_code: `SEC("xdp") int f(struct xdp_md *ctx) { __u32 s = 0; #pragma unroll\n for (int i = 0; i < 16; i++) { s += i; } return XDP_PASS; }`,
+    });
+    expect(res.verdict).toBe("PASS");
+  });
+
+  it("maintains strict EN/VI i18n dictionary key parity with zero emojis", () => {
+    const collectLeafStrings = (obj: Record<string, unknown>, prefix = ""): Array<[string, string]> => {
+      const out: Array<[string, string]> = [];
+      for (const [k, v] of Object.entries(obj)) {
+        const path = prefix ? `${prefix}.${k}` : k;
+        if (typeof v === "string") {
+          out.push([path, v]);
+        } else if (v && typeof v === "object") {
+          out.push(...collectLeafStrings(v as Record<string, unknown>, path));
+        }
+      }
+      return out;
+    };
+
+    const enLeaves = collectLeafStrings(DICTIONARIES.en as unknown as Record<string, unknown>);
+    const viLeaves = collectLeafStrings(DICTIONARIES.vi as unknown as Record<string, unknown>);
+    expect(enLeaves.map(([k]) => k)).toEqual(viLeaves.map(([k]) => k));
+    expect(enLeaves.length).toBeGreaterThan(80);
+    const emojiRe = /\p{Extended_Pictographic}/u;
+    for (const [, val] of [...enLeaves, ...viLeaves]) {
+      expect(val.trim().length).toBeGreaterThan(0);
+      expect(emojiRe.test(val)).toBe(false);
+    }
   });
 });

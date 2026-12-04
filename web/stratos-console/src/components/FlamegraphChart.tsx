@@ -1,12 +1,14 @@
 import React, { useState } from "react";
 import type { FlameLayer, FlamegraphResponse, FlamegraphSpan } from "../engines/ebpfEngine";
+import type { UiDictionary } from "../i18n";
 
 interface FlamegraphChartProps {
   data: FlamegraphResponse;
+  t: UiDictionary;
 }
 
 const LAYER_COLORS: Record<FlameLayer, { fill: string; stroke: string; label: string }> = {
-  hardware_nic: { fill: "#1E293B", stroke: "#475569", label: "NIC / RINGBUF" },
+  hardware_nic: { fill: "#1E293B", stroke: "#64748B", label: "NIC / RINGBUF" },
   kernel_xdp: { fill: "#4D7C0F", stroke: "#84CC16", label: "XDP DRIVER" },
   bpf_prog: { fill: "#65A30D", stroke: "#A3E635", label: "BPF JIT PROG" },
   kernel_net: { fill: "#B45309", stroke: "#F59E0B", label: "KERNEL NET / IPTABLES" },
@@ -14,7 +16,7 @@ const LAYER_COLORS: Record<FlameLayer, { fill: string; stroke: string; label: st
   app_runtime: { fill: "#0E7490", stroke: "#06B6D4", label: "K8S APP HANDLER" },
 };
 
-export const FlamegraphChart: React.FC<FlamegraphChartProps> = ({ data }) => {
+export const FlamegraphChart: React.FC<FlamegraphChartProps> = ({ data, t }) => {
   const [selectedSpan, setSelectedSpan] = useState<FlamegraphSpan | null>(null);
 
   const maxDepth = Math.max(...data.spans.map((s) => s.depth), 3);
@@ -29,17 +31,21 @@ export const FlamegraphChart: React.FC<FlamegraphChartProps> = ({ data }) => {
     <div className="plate">
       <div className="plate-header">
         <span className="plate-title">
-          CPU RING-BUFFER FLAMEGRAPH // {data.sampling_hz}Hz ({data.total_samples.toLocaleString()} SAMPLES)
+          {t.policy.flameTitle} // {data.sampling_hz}Hz ({data.total_samples.toLocaleString()} {t.policy.samplesUnit.toUpperCase()})
         </span>
         <div className="scene-hud-group">
-          <span className="status-chip cyan">APP CPU: {data.app_useful_cpu_pct.toFixed(1)}%</span>
+          <span className="status-chip cyan">
+            {t.policy.appCpuChip}: {data.app_useful_cpu_pct.toFixed(1)}%
+          </span>
           <span className="status-chip lime">XDP: {data.xdp_filter_cpu_pct.toFixed(1)}%</span>
-          <span className="status-chip violet">PROXY TAX: {data.proxy_overhead_cpu_pct.toFixed(1)}%</span>
+          <span className="status-chip violet">
+            {t.policy.proxyTaxChip}: {data.proxy_overhead_cpu_pct.toFixed(1)}%
+          </span>
         </div>
       </div>
 
       <div className="plate-body">
-        <svg viewBox={`0 0 ${svgW} ${svgH}`} width="100%" height={svgH} role="img" aria-label="CPU Ring-Buffer Flamegraph">
+        <svg viewBox={`0 0 ${svgW} ${svgH}`} width="100%" className="responsive-svg" role="img" aria-label="CPU Ring-Buffer Flamegraph">
           {data.spans.map((span) => {
             const x = (span.start_pct / 100) * svgW;
             const w = Math.max(2, (span.width_pct / 100) * svgW - 1.5);
@@ -69,7 +75,7 @@ export const FlamegraphChart: React.FC<FlamegraphChartProps> = ({ data }) => {
                   fill={palette.fill}
                   stroke={isSel ? "#EEF2F7" : palette.stroke}
                   strokeWidth={isSel ? 1.8 : 1}
-                  opacity={isSel ? 1 : 0.9}
+                  opacity={isSel ? 1 : 0.92}
                 />
                 {label && (
                   <text
@@ -104,16 +110,16 @@ export const FlamegraphChart: React.FC<FlamegraphChartProps> = ({ data }) => {
           >
             <div>
               <div className="mono" style={{ fontSize: 12, color: "#EEF2F7", fontWeight: 700 }}>
-                FRAME: {active.symbol}
+                {t.policy.framePrefix}: {active.symbol}
               </div>
-              <div style={{ fontSize: 12, color: "#94A3B8", marginTop: 2 }}>{active.description}</div>
+              <div style={{ fontSize: 12, color: "#AEBFD4", marginTop: 2 }}>{active.description}</div>
             </div>
             <div className="mono" style={{ fontSize: 11, textAlign: "right" }}>
               <div style={{ color: LAYER_COLORS[active.layer].stroke, fontWeight: 700 }}>
                 {LAYER_COLORS[active.layer].label}
               </div>
               <div style={{ color: "#CBD5E1" }}>
-                {active.width_pct.toFixed(2)}% CPU // {active.samples.toLocaleString()} samples
+                {active.width_pct.toFixed(2)}% CPU // {active.samples.toLocaleString()} {t.policy.samplesUnit}
               </div>
             </div>
           </div>

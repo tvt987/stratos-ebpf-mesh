@@ -15,12 +15,19 @@ from fastapi.testclient import TestClient
 
 from app.ebpf_engine import (
     EBPF_PROGRAM_PRESETS,
+    TETRAGON_ATTACK_PRESETS,
     FlamegraphRequest,
     MeshCompareRequest,
+    TetragonEvalRequest,
+    TetragonPolicyConfig,
+    TetragonSyscallEvent,
     VerifierCheckRequest,
     XdpDdosRequest,
     compare_service_mesh,
+    evaluate_tetragon_syscall,
     generate_flamegraph,
+    generate_tetragon_tracing_policy_yaml,
+    run_tetragon_audit_suite,
     simulate_xdp_ddos,
     verify_ebpf_program,
 )
@@ -316,3 +323,251 @@ def test_api_profile_flamegraph_endpoint() -> None:
 def test_api_validation_rejects_out_of_range_attack_pps() -> None:
     r = client.post("/api/v1/xdp/simulate-ddos", json={"attack_pps_millions": 999.0})
     assert r.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# 6. Tetragon Runtime Syscall Guard & Zero-Trust K8s Audit Tests (v2.0)
+# ---------------------------------------------------------------------------
+
+
+def test_tetragon_blocks_container_breakout_execve_bin_sh() -> None:
+    preset_ev = TETRAGON_ATTACK_PRESETS["container_breakout_execve"]["event"]
+    assert isinstance(preset_ev, dict)
+    res = evaluate_tetragon_syscall(
+        TetragonEvalRequest(
+            policy=TetragonPolicyConfig(enforcement_mode="enforce_sigkill"),
+            event=TetragonSyscallEvent(**preset_ev),
+        )
+    )
+    assert res.verdict == "SIGKILL_BLOCKED"
+    assert res.matched_rule_id == "TETRAGON_RULE_EXECVE_SHELL_ESCAPE"
+    assert res.kernel_hook == "kprobe/__x64_sys_execve"
+    assert res.enforcement_action == "Sigkill"
+    assert res.prevented_before_userspace_return is True
+    assert res.blast_radius_score == 0
+    assert res.kernel_decision_us < 1.0
+    assert any(s.status == "TERMINATED" for s in res.kill_chain_timeline)
+
+
+def test_tetragon_blocks_etc_shadow_credential_read_via_lsm() -> None:
+    preset_ev = TETRAGON_ATTACK_PRESETS["etc_shadow_credential_read"]["event"]
+    assert isinstance(preset_ev, dict)
+    res = evaluate_tetragon_syscall(
+        TetragonEvalRequest(
+            policy=TetragonPolicyConfig(enforcement_mode="enforce_sigkill"),
+            event=TetragonSyscallEvent(**preset_ev),
+        )
+    )
+    assert res.verdict == "SIGKILL_BLOCKED"
+    assert res.matched_rule_id == "TETRAGON_RULE_FILE_SHADOW_CRED_READ"
+    assert "security_file_open" in res.kernel_hook
+    assert "T1003.008" in res.mitre_attack_id
+    assert res.prevented_before_userspace_return is True
+    assert res.blast_radius_score == 0
+
+
+def test_tetragon_blocks_reverse_shell_connect_outside_allowlisted_cidr() -> None:
+    preset_ev = TETRAGON_ATTACK_PRESETS["reverse_shell_egress_cidr"]["event"]
+    assert isinstance(preset_ev, dict)
+    res = evaluate_tetragon_syscall(
+        TetragonEvalRequest(
+            policy=TetragonPolicyConfig(
+                enforcement_mode="enforce_sigkill",
+                allowed_egress_cidrs=["10.96.0.0/12", "10.244.0.0/16"],
+            ),
+            event=TetragonSyscallEvent(**preset_ev),
+        )
+    )
+    assert res.verdict == "SIGKILL_BLOCKED"
+    assert res.matched_rule_id == "TETRAGON_RULE_EGRESS_NON_ALLOWLIST_CIDR"
+    assert res.kernel_hook == "kprobe/tcp_connect"
+    assert res.prevented_before_userspace_return is True
+    assert res.blast_radius_score == 0
+
+
+def test_tetragon_allows_internal_cluster_cidr_tcp_connect() -> None:
+    preset_ev = TETRAGON_ATTACK_PRESETS["benign_postgres_egress"]["event"]
+    assert isinstance(preset_ev, dict)
+    res = evaluate_tetragon_syscall(
+        TetragonEvalRequest(
+            policy=TetragonPolicyConfig(
+                enforcement_mode="enforce_sigkill",
+                allowed_egress_cidrs=["10.96.0.0/12", "10.244.0.0/16"],
+            ),
+            event=TetragonSyscallEvent(**preset_ev),
+        )
+    )
+    assert res.verdict == "ALLOWED"
+    assert res.enforcement_action == "Allow"
+    assert res.severity == "INFO"
+    assert res.blast_radius_score == 0
+
+
+def test_tetragon_blocks_ptrace_process_injection() -> None:
+    preset_ev = TETRAGON_ATTACK_PRESETS["ptrace_process_injection"]["event"]
+    assert isinstance(preset_ev, dict)
+    res = evaluate_tetragon_syscall(
+        TetragonEvalRequest(
+            policy=TetragonPolicyConfig(enforcement_mode="enforce_sigkill"),
+            event=TetragonSyscallEvent(**preset_ev),
+        )
+    )
+    assert res.verdict == "SIGKILL_BLOCKED"
+    assert res.matched_rule_id == "TETRAGON_RULE_PTRACE_INJECTION"
+    assert "ptrace" in res.kernel_hook
+    assert "T1055.008" in res.mitre_attack_id
+    assert res.prevented_before_userspace_return is True
+
+
+def test_tetragon_blocks_k8s_serviceaccount_token_exfiltration() -> None:
+    preset_ev = TETRAGON_ATTACK_PRESETS["k8s_sa_token_exfil"]["event"]
+    assert isinstance(preset_ev, dict)
+    res = evaluate_tetragon_syscall(
+        TetragonEvalRequest(
+            policy=TetragonPolicyConfig(enforcement_mode="enforce_sigkill"),
+            event=TetragonSyscallEvent(**preset_ev),
+        )
+    )
+    assert res.verdict == "SIGKILL_BLOCKED"
+    assert res.matched_rule_id == "TETRAGON_RULE_K8S_SA_TOKEN_EXFIL"
+    assert "T1552.007" in res.mitre_attack_id
+    assert res.blast_radius_score == 0
+
+
+def test_tetragon_audit_only_mode_emits_alert_but_leaks_syscall() -> None:
+    preset_ev = TETRAGON_ATTACK_PRESETS["etc_shadow_credential_read"]["event"]
+    assert isinstance(preset_ev, dict)
+    res = evaluate_tetragon_syscall(
+        TetragonEvalRequest(
+            policy=TetragonPolicyConfig(enforcement_mode="audit_only"),
+            event=TetragonSyscallEvent(**preset_ev),
+        )
+    )
+    assert res.verdict == "AUDIT_ALERT_LEAKED"
+    assert res.enforcement_action == "Post"
+    assert res.prevented_before_userspace_return is False
+    assert res.blast_radius_score >= 85
+    assert any(s.status == "BREACHED" for s in res.kill_chain_timeline)
+
+
+def test_tetragon_userspace_falco_mode_suffers_toctou_race_breach() -> None:
+    preset_ev = TETRAGON_ATTACK_PRESETS["container_breakout_execve"]["event"]
+    assert isinstance(preset_ev, dict)
+    res = evaluate_tetragon_syscall(
+        TetragonEvalRequest(
+            policy=TetragonPolicyConfig(enforcement_mode="userspace_falco"),
+            event=TetragonSyscallEvent(**preset_ev),
+        )
+    )
+    assert res.verdict == "USERSPACE_RACE_BREACH"
+    assert res.enforcement_action == "UserspaceKillDelayed"
+    assert res.prevented_before_userspace_return is False
+    assert res.kernel_decision_us > 20_000.0
+    assert res.blast_radius_score >= 65
+
+
+def test_tetragon_audit_suite_scores_100_hardened_under_enforce_sigkill() -> None:
+    suite = run_tetragon_audit_suite(TetragonPolicyConfig(enforcement_mode="enforce_sigkill"))
+    assert suite.total_probes == 6
+    assert suite.threats_tested == 5
+    assert suite.threats_blocked_in_kernel == 5
+    assert suite.threats_leaked == 0
+    assert suite.benign_allowed == 1
+    assert suite.zero_trust_posture_score == 100
+    assert suite.compliance_grade == "HARDENED"
+
+
+def test_tetragon_audit_suite_degrades_when_guards_disabled_or_audit_only() -> None:
+    audit_suite = run_tetragon_audit_suite(TetragonPolicyConfig(enforcement_mode="audit_only"))
+    assert audit_suite.threats_blocked_in_kernel == 0
+    assert audit_suite.threats_leaked == 5
+    assert audit_suite.zero_trust_posture_score == 40
+    assert audit_suite.compliance_grade == "EXPOSED"
+
+    partial_suite = run_tetragon_audit_suite(
+        TetragonPolicyConfig(enforcement_mode="enforce_sigkill", block_ptrace=False)
+    )
+    assert partial_suite.threats_blocked_in_kernel == 4
+    assert partial_suite.zero_trust_posture_score == 82
+    assert partial_suite.compliance_grade == "PARTIAL"
+
+
+def test_tetragon_tracing_policy_yaml_contains_kprobes_and_sigkill_action() -> None:
+    yaml_text = generate_tetragon_tracing_policy_yaml(
+        TetragonPolicyConfig(
+            namespace="prod-clearing",
+            pod_selector="app=settlement-api",
+            enforcement_mode="enforce_sigkill",
+            allowed_egress_cidrs=["10.120.0.0/16"],
+        )
+    )
+    assert "apiVersion: cilium.io/v1alpha1" in yaml_text
+    assert "kind: TracingPolicyNamespaced" in yaml_text
+    assert "namespace: prod-clearing" in yaml_text
+    assert "app: settlement-api" in yaml_text
+    assert "action: Sigkill" in yaml_text
+    assert "__x64_sys_execve" in yaml_text
+    assert "security_file_open" in yaml_text
+    assert "tcp_connect" in yaml_text
+    assert "__x64_sys_ptrace" in yaml_text
+    assert "10.120.0.0/16" in yaml_text
+
+
+def test_api_tetragon_presets_and_evaluate_endpoints() -> None:
+    pr = client.get("/api/v1/tetragon/presets")
+    assert pr.status_code == 200
+    presets = pr.json()
+    assert "container_breakout_execve" in presets
+    assert "etc_shadow_credential_read" in presets
+    assert "reverse_shell_egress_cidr" in presets
+    assert "ptrace_process_injection" in presets
+
+    ev_r = client.post(
+        "/api/v1/tetragon/evaluate",
+        json={
+            "policy": {"namespace": "prod-payments", "enforcement_mode": "enforce_sigkill"},
+            "event": presets["etc_shadow_credential_read"]["event"],
+        },
+    )
+    assert ev_r.status_code == 200
+    body = ev_r.json()
+    assert body["verdict"] == "SIGKILL_BLOCKED"
+    assert body["prevented_before_userspace_return"] is True
+    assert len(body["kill_chain_timeline"]) == 5
+
+
+def test_api_tetragon_audit_suite_endpoint() -> None:
+    r = client.post(
+        "/api/v1/tetragon/audit-suite",
+        json={"namespace": "prod-payments", "pod_selector": "app=ledger-core", "enforcement_mode": "enforce_sigkill"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["zero_trust_posture_score"] == 100
+    assert data["compliance_grade"] == "HARDENED"
+    assert len(data["results"]) == 6
+
+
+def test_api_tetragon_rejects_invalid_syscall_type_422() -> None:
+    r = client.post(
+        "/api/v1/tetragon/evaluate",
+        json={"event": {"syscall": "arbitrary_invalid_syscall"}},
+    )
+    assert r.status_code == 422
+
+
+def test_verifier_passes_pragma_unroll_and_bpf_loop_bounded_programs() -> None:
+    src = """
+SEC("xdp")
+int xdp_bounded_unroll(struct xdp_md *ctx) {
+    __u32 acc = 0;
+    #pragma unroll
+    for (int i = 0; i < 16; i++) {
+        acc += i;
+    }
+    return acc > 0 ? XDP_PASS : XDP_DROP;
+}
+"""
+    res = verify_ebpf_program(VerifierCheckRequest(program_name="unroll.bpf.c", source_code=src))
+    assert res.verdict == "PASS"
+    assert res.stack_bytes_used <= 512

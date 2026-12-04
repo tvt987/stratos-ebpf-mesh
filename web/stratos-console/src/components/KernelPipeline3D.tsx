@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import type { AttackVector, MeshMode, XdpDdosResponse } from "../engines/ebpfEngine";
+import type { UiDictionary } from "../i18n";
 
 export type CameraPreset = "pipeline" | "xdp_edge" | "top";
 
@@ -11,6 +12,7 @@ interface KernelPipeline3DProps {
   attackVector: AttackVector;
   xdpResult: XdpDdosResponse;
   p99Ms: number;
+  t: UiDictionary;
 }
 
 interface StageMeta {
@@ -96,6 +98,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
   attackVector,
   xdpResult,
   p99Ms,
+  t,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("pipeline");
@@ -443,12 +446,14 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     const onResize = () => {
       if (!container) return;
       const w = container.clientWidth || 880;
-      const h = container.clientHeight || 460;
+      const h = container.clientHeight || 495;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
     window.addEventListener("resize", onResize);
+    const resizeObs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    resizeObs?.observe(container);
 
     let rafId = 0;
     const clock = new THREE.Clock();
@@ -598,6 +603,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       window.removeEventListener("pointerup", onPointerUp);
       renderer.domElement.removeEventListener("wheel", onWheel);
       window.removeEventListener("resize", onResize);
+      resizeObs?.disconnect();
       renderer.dispose();
     };
   }, []);
@@ -610,7 +616,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     <div className="plate">
       <div className="plate-header">
         <span className="plate-title">
-          3D NIC-TO-POD KERNEL PACKET PIPELINE // {mode === "ebpf_sockmap" ? "CILIUM EBPF FASTPATH" : "ISTIO SIDECAR DETOUR"}
+          {t.scene.titlePrefix} // {mode === "ebpf_sockmap" ? t.scene.fastpathSuffix : t.scene.sidecarSuffix}
         </span>
         <div className="scene-hud-group">
           <button
@@ -618,32 +624,55 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
             className={`mini-btn ${cameraPreset === "pipeline" ? "active" : ""}`}
             onClick={() => setCameraPreset("pipeline")}
           >
-            PIPELINE
+            {t.scene.camPipeline}
           </button>
           <button
             type="button"
             className={`mini-btn ${cameraPreset === "xdp_edge" ? "active" : ""}`}
             onClick={() => setCameraPreset("xdp_edge")}
           >
-            XDP EDGE
+            {t.scene.camXdpEdge}
           </button>
           <button
             type="button"
             className={`mini-btn ${cameraPreset === "top" ? "active" : ""}`}
             onClick={() => setCameraPreset("top")}
           >
-            TOP
+            {t.scene.camTop}
           </button>
         </div>
       </div>
 
       <div className="scene-wrapper">
+        <div className="scene-hud-top">
+          <div className="scene-hud-group">
+            {STAGES.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                className={`mini-btn ${selectedStageId === st.id ? "active" : ""}`}
+                onClick={() => setSelectedStageId(st.id)}
+              >
+                {st.title.split(" // ")[0]}
+              </button>
+            ))}
+          </div>
+          <div className={`status-chip ${floodActive ? (mode === "ebpf_sockmap" ? "lime" : "crimson") : "cyan"}`}>
+            <span className="pulse-dot" />
+            {floodActive
+              ? mode === "ebpf_sockmap"
+                ? `${t.scene.xdpShattered}: ${xdpLayer.dropped_attack_mpps.toFixed(1)}M PPS (${attackVector.toUpperCase()})`
+                : `${t.scene.iptablesLeaked}: ${iptLayer.leaked_attack_mpps.toFixed(1)}M PPS`
+              : `${t.scene.steadyState} // P99 ${p99Ms.toFixed(2)} ms`}
+          </div>
+        </div>
+
         {webglUnavailable ? (
           <div style={{ padding: 24, height: "100%", display: "flex", flexDirection: "column", justifyContent: "center" }}>
             <div className="mono" style={{ fontSize: 12, color: "#84CC16", marginBottom: 12 }}>
               WEBGL FALLBACK TELEMETRY VIEW // {mode.toUpperCase()}
             </div>
-            <svg viewBox="0 0 900 220" width="100%" height="220" role="img" aria-label="Kernel packet pipeline diagram">
+            <svg viewBox="0 0 900 220" width="100%" className="responsive-svg" role="img" aria-label="Kernel packet pipeline diagram">
               {STAGES.map((st, i) => {
                 const cx = 90 + i * 180;
                 const active = st.id === selectedStageId;
@@ -661,7 +690,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
                     <text x={cx} y={96} textAnchor="middle" fill="#EEF2F7" fontSize="10" fontFamily="JetBrains Mono">
                       {st.title.split("// ")[1]}
                     </text>
-                    <text x={cx} y={118} textAnchor="middle" fill="#94A3B8" fontSize="9" fontFamily="JetBrains Mono">
+                    <text x={cx} y={118} textAnchor="middle" fill="#AEBFD4" fontSize="9" fontFamily="JetBrains Mono">
                       {mode === "ebpf_sockmap" ? "O(1) BPF" : "NETFILTER"}
                     </text>
                     {i < STAGES.length - 1 && (
@@ -683,38 +712,15 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
           <div ref={hostRef} className="scene-canvas-host" />
         )}
 
-        <div className="scene-hud-top">
-          <div className="scene-hud-group">
-            {STAGES.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                className={`mini-btn ${selectedStageId === st.id ? "active" : ""}`}
-                onClick={() => setSelectedStageId(st.id)}
-              >
-                {st.title.split(" // ")[0]}
-              </button>
-            ))}
-          </div>
-          <div className={`status-chip ${floodActive ? (mode === "ebpf_sockmap" ? "lime" : "crimson") : "cyan"}`}>
-            <span className="pulse-dot" />
-            {floodActive
-              ? mode === "ebpf_sockmap"
-                ? `XDP_DROP ACTIVE: ${xdpLayer.dropped_attack_mpps.toFixed(1)}M PPS SHATTERED (${attackVector.toUpperCase()})`
-                : `IPTABLES COLLAPSED: ${iptLayer.leaked_attack_mpps.toFixed(1)}M PPS FLOODING PODS`
-              : `STEADY STATE // P99 ${p99Ms.toFixed(2)} ms`}
-          </div>
-        </div>
-
         <div className="scene-hud-bottom">
           <div className="scene-inspector">
             <div className="mono" style={{ fontSize: 11, color: "#84CC16", fontWeight: 700, marginBottom: 3 }}>
               {activeStage.title}
             </div>
             <div className="mono" style={{ fontSize: 11, color: "#06B6D4", marginBottom: 4 }}>
-              HOOK: {mode === "ebpf_sockmap" ? activeStage.ebpfHook : activeStage.sidecarHook}
+              {t.scene.hookLabel}: {mode === "ebpf_sockmap" ? activeStage.ebpfHook : activeStage.sidecarHook}
             </div>
-            <div style={{ fontSize: 12, color: "#94A3B8" }}>
+            <div style={{ fontSize: 12, color: "#AEBFD4" }}>
               {mode === "ebpf_sockmap" ? activeStage.ebpfDetail : activeStage.sidecarDetail}
             </div>
           </div>
@@ -722,19 +728,19 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
           <div className="scene-legend">
             <span className="legend-item">
               <span className="legend-swatch" style={{ background: "#84CC16" }} />
-              XDP SHIELD / BPF MAP
+              {t.scene.legendXdp}
             </span>
             <span className="legend-item">
               <span className="legend-swatch" style={{ background: "#06B6D4" }} />
-              LEGIT RPC STREAM
+              {t.scene.legendLegit}
             </span>
             <span className="legend-item">
               <span className="legend-swatch" style={{ background: "#F43F5E" }} />
-              DDOS ATTACK FLOOD
+              {t.scene.legendAttack}
             </span>
             <span className="legend-item">
               <span className="legend-swatch" style={{ background: "#A855F7" }} />
-              SIDECAR DETOUR
+              {t.scene.legendSidecar}
             </span>
           </div>
         </div>

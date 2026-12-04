@@ -10,6 +10,7 @@ Models real Linux kernel networking physics:
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import re
 from typing import Literal
@@ -1425,4 +1426,758 @@ def generate_flamegraph(req: FlamegraphRequest) -> FlamegraphResponse:
         proxy_overhead_cpu_pct=proxy_pct,
         xdp_filter_cpu_pct=0.0,
         spans=spans,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 5. Tetragon Runtime Syscall Guard & Zero-Trust K8s Audit (v2.0)
+# ---------------------------------------------------------------------------
+
+SyscallType = Literal["execve", "openat", "tcp_connect", "ptrace"]
+EnforcementMode = Literal["enforce_sigkill", "audit_only", "userspace_falco"]
+TetragonVerdict = Literal["SIGKILL_BLOCKED", "AUDIT_ALERT_LEAKED", "USERSPACE_RACE_BREACH", "ALLOWED"]
+KillChainStatus = Literal["EXECUTED", "INTERCEPTED", "TERMINATED", "BYPASSED", "BREACHED"]
+KillChainDomain = Literal[
+    "userspace_container",
+    "kernel_syscall",
+    "tetragon_ebpf",
+    "kernel_enforcement",
+    "userspace_agent",
+]
+
+SHELL_AND_ESCAPE_BINARIES: frozenset[str] = frozenset(
+    {
+        "/bin/sh",
+        "/bin/bash",
+        "/bin/ash",
+        "/bin/dash",
+        "/bin/zsh",
+        "/usr/bin/sh",
+        "/usr/bin/bash",
+        "/usr/bin/python3",
+        "/usr/bin/curl",
+        "/usr/bin/wget",
+        "/usr/bin/nc",
+        "/bin/nc",
+        "/usr/bin/nsenter",
+    }
+)
+
+
+class TetragonPolicyConfig(BaseModel):
+    namespace: str = Field(default="prod-payments", min_length=1, max_length=63)
+    pod_selector: str = Field(default="app=ledger-core", min_length=1, max_length=80)
+    enforcement_mode: EnforcementMode = Field(default="enforce_sigkill")
+    block_shell_spawn: bool = Field(default=True)
+    block_sensitive_files: bool = Field(default=True)
+    block_non_allowlisted_egress: bool = Field(default=True)
+    block_ptrace: bool = Field(default=True)
+    allowed_egress_cidrs: list[str] = Field(
+        default_factory=lambda: ["10.96.0.0/12", "10.244.0.0/16"]
+    )
+    allowlisted_binaries: list[str] = Field(
+        default_factory=lambda: ["/app/ledger-srv", "/usr/bin/grpc_health_probe"]
+    )
+    sensitive_paths: list[str] = Field(
+        default_factory=lambda: [
+            "/etc/shadow",
+            "/etc/passwd",
+            "/var/run/secrets/kubernetes.io/serviceaccount/token",
+            "/proc/1/mem",
+        ]
+    )
+
+
+class TetragonSyscallEvent(BaseModel):
+    scenario_id: str = Field(default="container_breakout_execve", min_length=1, max_length=80)
+    syscall: SyscallType = Field(default="execve")
+    pod_name: str = Field(default="ledger-core-7f8b9c-x4p2k", min_length=1, max_length=120)
+    namespace: str = Field(default="prod-payments", min_length=1, max_length=63)
+    parent_binary: str = Field(default="/app/ledger-srv", min_length=1, max_length=200)
+    binary_path: str = Field(default="/bin/sh", min_length=1, max_length=200)
+    target_resource: str = Field(default="/bin/sh -c 'id; cat /etc/shadow'", min_length=1, max_length=300)
+    process_uid: int = Field(default=0, ge=0, le=65535)
+    container_privileged: bool = Field(default=False)
+
+
+class TetragonEvalRequest(BaseModel):
+    policy: TetragonPolicyConfig = Field(default_factory=TetragonPolicyConfig)
+    event: TetragonSyscallEvent = Field(default_factory=TetragonSyscallEvent)
+
+
+class KillChainStage(BaseModel):
+    stage_id: str
+    label: str
+    domain: KillChainDomain
+    timestamp_us: float
+    status: KillChainStatus
+    detail: str
+
+
+class TetragonEvalResponse(BaseModel):
+    event: TetragonSyscallEvent
+    policy: TetragonPolicyConfig
+    verdict: TetragonVerdict
+    matched_rule_id: str
+    kernel_hook: str
+    enforcement_action: Literal["Sigkill", "Post", "UserspaceKillDelayed", "Allow"]
+    mitre_attack_id: str
+    severity: Literal["CRITICAL", "HIGH", "MEDIUM", "INFO"]
+    kernel_decision_us: float
+    prevented_before_userspace_return: bool
+    blast_radius_score: int
+    kill_chain_timeline: list[KillChainStage]
+    tracing_policy_yaml: str
+    summary: str
+
+
+class TetragonAuditScenarioSummary(BaseModel):
+    scenario_id: str
+    title: str
+    syscall: SyscallType
+    is_threat: bool
+    verdict: TetragonVerdict
+    mitre_attack_id: str
+    prevented_before_userspace_return: bool
+    kernel_decision_us: float
+    blast_radius_score: int
+
+
+class TetragonAuditSuiteResponse(BaseModel):
+    policy: TetragonPolicyConfig
+    total_probes: int
+    threats_tested: int
+    threats_blocked_in_kernel: int
+    threats_leaked: int
+    benign_allowed: int
+    zero_trust_posture_score: int
+    compliance_grade: Literal["HARDENED", "PARTIAL", "EXPOSED"]
+    results: list[TetragonAuditScenarioSummary]
+    tracing_policy_yaml: str
+
+
+TETRAGON_ATTACK_PRESETS: dict[str, dict[str, object]] = {
+    "container_breakout_execve": {
+        "id": "container_breakout_execve",
+        "title": "BREAKOUT // execve(/bin/sh) Shell Spawn",
+        "is_threat": True,
+        "event": {
+            "scenario_id": "container_breakout_execve",
+            "syscall": "execve",
+            "pod_name": "ledger-core-7f8b9c-x4p2k",
+            "namespace": "prod-payments",
+            "parent_binary": "/app/ledger-srv",
+            "binary_path": "/bin/sh",
+            "target_resource": "/bin/sh -c 'nsenter --target 1 --mount --uts'",
+            "process_uid": 0,
+            "container_privileged": False,
+        },
+    },
+    "etc_shadow_credential_read": {
+        "id": "etc_shadow_credential_read",
+        "title": "CREDENTIAL // openat(/etc/shadow) Read",
+        "is_threat": True,
+        "event": {
+            "scenario_id": "etc_shadow_credential_read",
+            "syscall": "openat",
+            "pod_name": "ledger-core-7f8b9c-x4p2k",
+            "namespace": "prod-payments",
+            "parent_binary": "/app/ledger-srv",
+            "binary_path": "/usr/bin/cat",
+            "target_resource": "/etc/shadow",
+            "process_uid": 0,
+            "container_privileged": False,
+        },
+    },
+    "reverse_shell_egress_cidr": {
+        "id": "reverse_shell_egress_cidr",
+        "title": "C2 EGRESS // connect(185.220.101.42:4444)",
+        "is_threat": True,
+        "event": {
+            "scenario_id": "reverse_shell_egress_cidr",
+            "syscall": "tcp_connect",
+            "pod_name": "ledger-core-7f8b9c-x4p2k",
+            "namespace": "prod-payments",
+            "parent_binary": "/bin/sh",
+            "binary_path": "/usr/bin/nc",
+            "target_resource": "185.220.101.42:4444",
+            "process_uid": 1000,
+            "container_privileged": False,
+        },
+    },
+    "ptrace_process_injection": {
+        "id": "ptrace_process_injection",
+        "title": "INJECTION // ptrace(PTRACE_ATTACH PID 1)",
+        "is_threat": True,
+        "event": {
+            "scenario_id": "ptrace_process_injection",
+            "syscall": "ptrace",
+            "pod_name": "ledger-core-7f8b9c-x4p2k",
+            "namespace": "prod-payments",
+            "parent_binary": "/app/ledger-srv",
+            "binary_path": "/tmp/.implant",
+            "target_resource": "PTRACE_POKETEXT -> pid=1 (init)",
+            "process_uid": 0,
+            "container_privileged": True,
+        },
+    },
+    "k8s_sa_token_exfil": {
+        "id": "k8s_sa_token_exfil",
+        "title": "K8S JWT // ServiceAccount Token Theft",
+        "is_threat": True,
+        "event": {
+            "scenario_id": "k8s_sa_token_exfil",
+            "syscall": "openat",
+            "pod_name": "ledger-core-7f8b9c-x4p2k",
+            "namespace": "prod-payments",
+            "parent_binary": "/bin/sh",
+            "binary_path": "/usr/bin/curl",
+            "target_resource": "/var/run/secrets/kubernetes.io/serviceaccount/token",
+            "process_uid": 1000,
+            "container_privileged": False,
+        },
+    },
+    "benign_postgres_egress": {
+        "id": "benign_postgres_egress",
+        "title": "BENIGN // Allowlisted DB Egress (10.96.14.22:5432)",
+        "is_threat": False,
+        "event": {
+            "scenario_id": "benign_postgres_egress",
+            "syscall": "tcp_connect",
+            "pod_name": "ledger-core-7f8b9c-x4p2k",
+            "namespace": "prod-payments",
+            "parent_binary": "/app/ledger-srv",
+            "binary_path": "/app/ledger-srv",
+            "target_resource": "10.96.14.22:5432",
+            "process_uid": 10001,
+            "container_privileged": False,
+        },
+    },
+}
+
+
+def _extract_ipv4(target: str) -> str | None:
+    m = re.search(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b", target)
+    if not m:
+        return None
+    candidate = m.group(1)
+    try:
+        ipaddress.IPv4Address(candidate)
+        return candidate
+    except ValueError:
+        return None
+
+
+def _ip_in_cidrs(ip_str: str, cidrs: list[str]) -> bool:
+    try:
+        addr = ipaddress.IPv4Address(ip_str)
+    except ValueError:
+        return False
+    for cidr in cidrs:
+        try:
+            net = ipaddress.IPv4Network(cidr.strip(), strict=False)
+            if addr in net:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def generate_tetragon_tracing_policy_yaml(policy: TetragonPolicyConfig) -> str:
+    ns = re.sub(r"[^a-zA-Z0-9-]", "", policy.namespace) or "prod-payments"
+    selector_parts = policy.pod_selector.split("=", 1)
+    sel_key = re.sub(r"[^a-zA-Z0-9._/-]", "", selector_parts[0]) or "app"
+    sel_val = (
+        re.sub(r"[^a-zA-Z0-9._-]", "", selector_parts[1])
+        if len(selector_parts) == 2
+        else "ledger-core"
+    )
+    action = "Sigkill" if policy.enforcement_mode == "enforce_sigkill" else "Post"
+    cidrs_yaml = "\n".join(f'            - "{c.strip()}"' for c in policy.allowed_egress_cidrs if c.strip())
+    if not cidrs_yaml:
+        cidrs_yaml = '            - "10.96.0.0/12"'
+    paths_yaml = "\n".join(f'            - "{p.strip()}"' for p in policy.sensitive_paths if p.strip())
+    if not paths_yaml:
+        paths_yaml = '            - "/etc/shadow"'
+
+    kprobe_blocks: list[str] = []
+
+    if policy.block_shell_spawn:
+        kprobe_blocks.append(
+            f"""    - call: "__x64_sys_execve"
+      syscall: true
+      args:
+        - index: 0
+          type: "string"
+      selectors:
+        - matchNamespaces:
+            - namespace: Pid
+              operator: NotIn
+              values: ["host_ns"]
+          matchArgs:
+            - index: 0
+              operator: "Postfix"
+              values: ["/sh", "/bash", "/ash", "/dash", "/nc", "/nsenter"]
+          matchActions:
+            - action: {action}"""
+        )
+
+    if policy.block_sensitive_files:
+        kprobe_blocks.append(
+            f"""    - call: "security_file_open"
+      syscall: false
+      args:
+        - index: 0
+          type: "file"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "Prefix"
+              values:
+{paths_yaml}
+          matchActions:
+            - action: {action}"""
+        )
+
+    if policy.block_non_allowlisted_egress:
+        kprobe_blocks.append(
+            f"""    - call: "tcp_connect"
+      syscall: false
+      args:
+        - index: 0
+          type: "sock"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "NotDAddr"
+              values:
+{cidrs_yaml}
+          matchActions:
+            - action: {action}"""
+        )
+
+    if policy.block_ptrace:
+        kprobe_blocks.append(
+            f"""    - call: "__x64_sys_ptrace"
+      syscall: true
+      args:
+        - index: 0
+          type: "int"
+      selectors:
+        - matchArgs:
+            - index: 0
+              operator: "NotEqual"
+              values: ["0"]
+          matchActions:
+            - action: {action}"""
+        )
+
+    joined_kprobes = "\n".join(kprobe_blocks) if kprobe_blocks else "    []"
+
+    return (
+        f"apiVersion: cilium.io/v1alpha1\n"
+        f"kind: TracingPolicyNamespaced\n"
+        f"metadata:\n"
+        f"  name: stratos-tetragon-zero-trust-guard\n"
+        f"  namespace: {ns}\n"
+        f"  annotations:\n"
+        f'    stratos.ebpf/enforcement-mode: "{policy.enforcement_mode}"\n'
+        f'    stratos.ebpf/kernel-action: "{action}"\n'
+        f"spec:\n"
+        f"  podSelector:\n"
+        f"    matchLabels:\n"
+        f"      {sel_key}: {sel_val}\n"
+        f"  kprobes:\n"
+        f"{joined_kprobes}"
+    )
+
+
+def evaluate_tetragon_syscall(req: TetragonEvalRequest) -> TetragonEvalResponse:
+    policy = req.policy
+    ev = req.event
+    yaml_policy = generate_tetragon_tracing_policy_yaml(policy)
+
+    is_violation = False
+    rule_id = "TETRAGON_RULE_ALLOWLIST_PASS"
+    hook = "kprobe/__x64_sys_execve"
+    mitre = "NONE (Allowlisted Workload Syscall)"
+    severity: Literal["CRITICAL", "HIGH", "MEDIUM", "INFO"] = "INFO"
+    base_us = 0.19
+    leaked_blast = 0
+    reason = "Syscall matched Zero-Trust allowlist invariants."
+
+    if ev.syscall == "execve":
+        hook = "kprobe/__x64_sys_execve"
+        base_us = 0.42
+        bin_clean = ev.binary_path.strip()
+        is_shell = bin_clean in SHELL_AND_ESCAPE_BINARIES or bin_clean.endswith(
+            ("/sh", "/bash", "/ash", "/dash", "/zsh", "/nc", "/nsenter")
+        )
+        not_allowlisted = bin_clean not in set(policy.allowlisted_binaries)
+        if policy.block_shell_spawn and (is_shell or not_allowlisted):
+            is_violation = True
+            rule_id = "TETRAGON_RULE_EXECVE_SHELL_ESCAPE"
+            mitre = "T1611 / T1059.004 (Container Breakout / Shell Execution)"
+            severity = "CRITICAL"
+            leaked_blast = 95
+            reason = f"Unauthorized execve('{bin_clean}') from parent '{ev.parent_binary}' outside distroless binary allowlist."
+        else:
+            base_us = 0.18
+
+    elif ev.syscall == "openat":
+        hook = "lsm/file_open (security_file_open)"
+        base_us = 0.38
+        target = ev.target_resource.strip()
+        matched_sensitive = any(
+            target == p.strip() or target.startswith(p.strip().rstrip("/") + "/")
+            for p in policy.sensitive_paths
+            if p.strip()
+        )
+        if policy.block_sensitive_files and matched_sensitive:
+            is_violation = True
+            if "shadow" in target or "passwd" in target:
+                rule_id = "TETRAGON_RULE_FILE_SHADOW_CRED_READ"
+                mitre = "T1003.008 (OS Credential Dumping: /etc/shadow)"
+                severity = "CRITICAL"
+                base_us = 0.38
+                leaked_blast = 92
+                reason = f"Sensitive host/container credential file '{target}' accessed by '{ev.binary_path}'."
+            elif "serviceaccount/token" in target:
+                rule_id = "TETRAGON_RULE_K8S_SA_TOKEN_EXFIL"
+                mitre = "T1552.007 (Kubernetes ServiceAccount JWT Theft)"
+                severity = "CRITICAL"
+                base_us = 0.41
+                leaked_blast = 88
+                reason = f"K8s ServiceAccount JWT '{target}' read by untrusted process '{ev.binary_path}'."
+            else:
+                rule_id = "TETRAGON_RULE_FILE_SENSITIVE_READ"
+                mitre = "T1005 (Sensitive Kernel/Container File Read)"
+                severity = "HIGH"
+                base_us = 0.39
+                leaked_blast = 84
+                reason = f"Blocked file access to protected path '{target}'."
+        else:
+            base_us = 0.19
+
+    elif ev.syscall == "tcp_connect":
+        hook = "kprobe/tcp_connect"
+        base_us = 0.51
+        ip = _extract_ipv4(ev.target_resource)
+        is_allowed_cidr = _ip_in_cidrs(ip, policy.allowed_egress_cidrs) if ip else False
+        if policy.block_non_allowlisted_egress and not is_allowed_cidr:
+            is_violation = True
+            rule_id = "TETRAGON_RULE_EGRESS_NON_ALLOWLIST_CIDR"
+            mitre = "T1071 / T1041 (Reverse Shell / C2 Egress Exfiltration)"
+            severity = "CRITICAL"
+            leaked_blast = 90
+            reason = f"Outbound socket connect('{ev.target_resource}') violates allowlisted cluster CIDRs ({', '.join(policy.allowed_egress_cidrs)})."
+        else:
+            base_us = 0.21
+
+    elif ev.syscall == "ptrace":
+        hook = "kprobe/__x64_sys_ptrace"
+        base_us = 0.35
+        if policy.block_ptrace:
+            is_violation = True
+            rule_id = "TETRAGON_RULE_PTRACE_INJECTION"
+            mitre = "T1055.008 (Process Injection: Ptrace)"
+            severity = "CRITICAL"
+            leaked_blast = 96
+            reason = f"ptrace('{ev.target_resource}') attempted by '{ev.binary_path}' (uid={ev.process_uid})."
+        else:
+            base_us = 0.20
+
+    if not is_violation:
+        timeline = [
+            KillChainStage(
+                stage_id="syscall_invoke",
+                label=f"Pod {ev.syscall}() Invocation",
+                domain="userspace_container",
+                timestamp_us=0.0,
+                status="EXECUTED",
+                detail=f"{ev.binary_path} invoked {ev.syscall} -> {ev.target_resource}",
+            ),
+            KillChainStage(
+                stage_id="ring0_entry",
+                label="Ring-3 -> Ring-0 Syscall Entry",
+                domain="kernel_syscall",
+                timestamp_us=0.09,
+                status="EXECUTED",
+                detail="entry_SYSCALL_64 enters kernel context with zero context-switch overhead.",
+            ),
+            KillChainStage(
+                stage_id="tetragon_eval",
+                label=f"Tetragon Hook ({hook})",
+                domain="tetragon_ebpf",
+                timestamp_us=base_us,
+                status="INTERCEPTED",
+                detail="In-kernel eBPF filter matched allowlist invariants; zero policy violations.",
+            ),
+            KillChainStage(
+                stage_id="syscall_return",
+                label="Syscall Return (0 / Allowed)",
+                domain="kernel_enforcement",
+                timestamp_us=_r(base_us + 0.14, 2),
+                status="EXECUTED",
+                detail="Legitimate workload call completed normally with 0 false positives.",
+            ),
+        ]
+        return TetragonEvalResponse(
+            event=ev,
+            policy=policy,
+            verdict="ALLOWED",
+            matched_rule_id=rule_id,
+            kernel_hook=hook,
+            enforcement_action="Allow",
+            mitre_attack_id=mitre,
+            severity="INFO",
+            kernel_decision_us=_r(base_us, 2),
+            prevented_before_userspace_return=False,
+            blast_radius_score=0,
+            kill_chain_timeline=timeline,
+            tracing_policy_yaml=yaml_policy,
+            summary=f"ALLOWED: {ev.syscall}('{ev.target_resource}') verified safe in {base_us:.2f} us by {hook}.",
+        )
+
+    # Threat violation detected -> outcome depends on enforcement_mode
+    if policy.enforcement_mode == "enforce_sigkill":
+        verdict: TetragonVerdict = "SIGKILL_BLOCKED"
+        action: Literal["Sigkill", "Post", "UserspaceKillDelayed", "Allow"] = "Sigkill"
+        prevented = True
+        blast = 0
+        decision_us = _r(base_us, 2)
+        timeline = [
+            KillChainStage(
+                stage_id="syscall_invoke",
+                label=f"Malicious {ev.syscall}() Attempt",
+                domain="userspace_container",
+                timestamp_us=0.0,
+                status="EXECUTED",
+                detail=f"{ev.binary_path} -> {ev.target_resource} (uid={ev.process_uid})",
+            ),
+            KillChainStage(
+                stage_id="ring0_entry",
+                label="Ring-3 -> Ring-0 Syscall Trap",
+                domain="kernel_syscall",
+                timestamp_us=0.11,
+                status="EXECUTED",
+                detail="Linux kernel enters syscall dispatch before touching VFS/net/task memory.",
+            ),
+            KillChainStage(
+                stage_id="tetragon_match",
+                label=f"Tetragon JIT Hook ({hook})",
+                domain="tetragon_ebpf",
+                timestamp_us=_r(base_us * 0.62, 2),
+                status="INTERCEPTED",
+                detail=f"TracingPolicy matched {rule_id} ({mitre}).",
+            ),
+            KillChainStage(
+                stage_id="sigkill_kernel",
+                label="bpf_send_signal(SIGKILL) Pre-Return",
+                domain="kernel_enforcement",
+                timestamp_us=decision_us,
+                status="TERMINATED",
+                detail="Task killed synchronously inside kernel BEFORE syscall returns to userspace; 0 bytes leaked.",
+            ),
+            KillChainStage(
+                stage_id="ringbuf_audit",
+                label="BPF_MAP_TYPE_RINGBUF Audit Event",
+                domain="tetragon_ebpf",
+                timestamp_us=_r(decision_us + 0.08, 2),
+                status="INTERCEPTED",
+                detail="Immutable K8s Pod/PID/Binary JSON audit record streamed to SIEM.",
+            ),
+        ]
+        summary = (
+            f"SIGKILL_BLOCKED ({decision_us:.2f} us): {reason} "
+            f"Terminated in-kernel via {hook} + bpf_send_signal(SIGKILL) before userspace return."
+        )
+    elif policy.enforcement_mode == "audit_only":
+        verdict = "AUDIT_ALERT_LEAKED"
+        action = "Post"
+        prevented = False
+        blast = leaked_blast
+        decision_us = _r(base_us + 0.14, 2)
+        timeline = [
+            KillChainStage(
+                stage_id="syscall_invoke",
+                label=f"Malicious {ev.syscall}() Attempt",
+                domain="userspace_container",
+                timestamp_us=0.0,
+                status="EXECUTED",
+                detail=f"{ev.binary_path} -> {ev.target_resource}",
+            ),
+            KillChainStage(
+                stage_id="ring0_entry",
+                label="Ring-3 -> Ring-0 Syscall Trap",
+                domain="kernel_syscall",
+                timestamp_us=0.11,
+                status="EXECUTED",
+                detail="Syscall enters kernel dispatch.",
+            ),
+            KillChainStage(
+                stage_id="tetragon_post",
+                label=f"Tetragon Audit ({hook} -> Post)",
+                domain="tetragon_ebpf",
+                timestamp_us=decision_us,
+                status="INTERCEPTED",
+                detail=f"Rule {rule_id} emitted alert event only (action: Post, no Sigkill).",
+            ),
+            KillChainStage(
+                stage_id="kernel_bypass",
+                label="Kernel Returns FD / Control to Pod",
+                domain="kernel_enforcement",
+                timestamp_us=_r(decision_us + 0.35, 2),
+                status="BYPASSED",
+                detail="No synchronous enforcement; kernel completes syscall normally.",
+            ),
+            KillChainStage(
+                stage_id="payload_breach",
+                label="Userspace Breach Completed",
+                domain="userspace_container",
+                timestamp_us=1.85,
+                status="BREACHED",
+                detail=f"Attack succeeded before human SOC response (blast radius {blast}/100).",
+            ),
+        ]
+        summary = (
+            f"AUDIT_ALERT_LEAKED: {reason} TracingPolicy is in audit_only (Post) mode — "
+            f"syscall succeeded and returned to userspace (blast radius {blast}/100)."
+        )
+    else:
+        # userspace_falco async daemon race window (~28ms)
+        verdict = "USERSPACE_RACE_BREACH"
+        action = "UserspaceKillDelayed"
+        prevented = False
+        blast = max(65, leaked_blast - 12)
+        decision_us = _r(24800.0 + base_us * 8000.0, 1)
+        timeline = [
+            KillChainStage(
+                stage_id="syscall_invoke",
+                label=f"Malicious {ev.syscall}() Attempt",
+                domain="userspace_container",
+                timestamp_us=0.0,
+                status="EXECUTED",
+                detail=f"{ev.binary_path} -> {ev.target_resource}",
+            ),
+            KillChainStage(
+                stage_id="ring0_entry",
+                label="Syscall Completes in Kernel",
+                domain="kernel_syscall",
+                timestamp_us=0.45,
+                status="BYPASSED",
+                detail="Async sensor copies event to userspace ringbuf while syscall returns immediately.",
+            ),
+            KillChainStage(
+                stage_id="toctou_breach",
+                label="TOCTOU Race Window Exploit",
+                domain="userspace_container",
+                timestamp_us=14.2,
+                status="BREACHED",
+                detail="Attacker exfiltrates credentials / spawns shell within microseconds before userspace wakes.",
+            ),
+            KillChainStage(
+                stage_id="falco_userspace",
+                label="Userspace Daemon Rule Eval",
+                domain="userspace_agent",
+                timestamp_us=_r(decision_us - 420.0, 1),
+                status="INTERCEPTED",
+                detail="Userspace daemon dequeues buffer, evaluates YAML rules & calls kill(PID, SIGKILL).",
+            ),
+            KillChainStage(
+                stage_id="late_kill",
+                label="Delayed SIGKILL (Too Late)",
+                domain="userspace_agent",
+                timestamp_us=decision_us,
+                status="TERMINATED",
+                detail=f"Process killed at {decision_us / 1000.0:.2f} ms — post-breach damage already done.",
+            ),
+        ]
+        summary = (
+            f"USERSPACE_RACE_BREACH ({decision_us / 1000.0:.2f} ms): Async userspace kill arrived "
+            f"after TOCTOU window; syscall already succeeded (blast radius {blast}/100)."
+        )
+
+    return TetragonEvalResponse(
+        event=ev,
+        policy=policy,
+        verdict=verdict,
+        matched_rule_id=rule_id,
+        kernel_hook=hook,
+        enforcement_action=action,
+        mitre_attack_id=mitre,
+        severity=severity,
+        kernel_decision_us=decision_us,
+        prevented_before_userspace_return=prevented,
+        blast_radius_score=blast,
+        kill_chain_timeline=timeline,
+        tracing_policy_yaml=yaml_policy,
+        summary=summary,
+    )
+
+
+def run_tetragon_audit_suite(policy: TetragonPolicyConfig) -> TetragonAuditSuiteResponse:
+    summaries: list[TetragonAuditScenarioSummary] = []
+    threats_tested = 0
+    threats_blocked = 0
+    threats_leaked = 0
+    benign_allowed = 0
+    score = 0
+
+    for preset in TETRAGON_ATTACK_PRESETS.values():
+        is_threat = bool(preset["is_threat"])
+        ev_dict = preset["event"]
+        assert isinstance(ev_dict, dict)
+        ev = TetragonSyscallEvent(**ev_dict)
+        ev.namespace = policy.namespace
+        eval_res = evaluate_tetragon_syscall(TetragonEvalRequest(policy=policy, event=ev))
+
+        if is_threat:
+            threats_tested += 1
+            if eval_res.verdict == "SIGKILL_BLOCKED":
+                threats_blocked += 1
+                score += 18
+            elif eval_res.verdict in ("AUDIT_ALERT_LEAKED", "USERSPACE_RACE_BREACH"):
+                threats_leaked += 1
+                score += 6
+            else:
+                threats_leaked += 1
+        else:
+            if eval_res.verdict == "ALLOWED":
+                benign_allowed += 1
+                score += 10
+
+        summaries.append(
+            TetragonAuditScenarioSummary(
+                scenario_id=str(preset["id"]),
+                title=str(preset["title"]),
+                syscall=ev.syscall,
+                is_threat=is_threat,
+                verdict=eval_res.verdict,
+                mitre_attack_id=eval_res.mitre_attack_id,
+                prevented_before_userspace_return=eval_res.prevented_before_userspace_return,
+                kernel_decision_us=eval_res.kernel_decision_us,
+                blast_radius_score=eval_res.blast_radius_score,
+            )
+        )
+
+    score = max(0, min(100, score))
+    if score >= 90:
+        grade: Literal["HARDENED", "PARTIAL", "EXPOSED"] = "HARDENED"
+    elif score >= 50:
+        grade = "PARTIAL"
+    else:
+        grade = "EXPOSED"
+
+    return TetragonAuditSuiteResponse(
+        policy=policy,
+        total_probes=len(summaries),
+        threats_tested=threats_tested,
+        threats_blocked_in_kernel=threats_blocked,
+        threats_leaked=threats_leaked,
+        benign_allowed=benign_allowed,
+        zero_trust_posture_score=score,
+        compliance_grade=grade,
+        results=summaries,
+        tracing_policy_yaml=generate_tetragon_tracing_policy_yaml(policy),
     )

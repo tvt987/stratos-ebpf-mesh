@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from "react";
 import { EBPF_PROGRAM_PRESETS, verifyEbpfProgram } from "../engines/ebpfEngine";
+import type { UiDictionary } from "../i18n";
 
-export const VerifierLab: React.FC = () => {
+interface VerifierLabProps {
+  t: UiDictionary;
+}
+
+export const VerifierLab: React.FC<VerifierLabProps> = ({ t }) => {
   const [activePresetId, setActivePresetId] = useState<string>("xdp_syn_drop_safe");
   const [programName, setProgramName] = useState<string>(EBPF_PROGRAM_PRESETS.xdp_syn_drop_safe.name);
   const [sourceCode, setSourceCode] = useState<string>(EBPF_PROGRAM_PRESETS.xdp_syn_drop_safe.code);
@@ -46,9 +51,11 @@ export const VerifierLab: React.FC = () => {
         {/* Left: Live eBPF C Source Editor */}
         <div className="plate">
           <div className="plate-header">
-            <span className="plate-title">RESTRICTED C EBPF SOURCE // {programName}</span>
+            <span className="plate-title">
+              {t.verifier.sourceTitle} // {programName}
+            </span>
             <span className={`status-chip ${result.verdict === "PASS" ? "lime" : "crimson"}`}>
-              VERDICT: {result.verdict}
+              {t.verifier.verdictPrefix}: {result.verdict}
             </span>
           </div>
           <div className="plate-body">
@@ -76,16 +83,16 @@ export const VerifierLab: React.FC = () => {
         </div>
 
         {/* Right: Verifier Diagnostics & Register State Trace */}
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16, minWidth: 0 }}>
           <div className="plate">
             <div className="plate-header">
-              <span className="plate-title">KERNEL BPF VERIFIER INVARIANTS</span>
+              <span className="plate-title">{t.verifier.invariantsTitle}</span>
               <span className="status-chip cyan">SEC(&quot;{result.program_section}&quot;)</span>
             </div>
             <div className="plate-body">
               <div className="control-group">
                 <div className="control-row">
-                  <span className="control-label">MAX_BPF_STACK DEPTH</span>
+                  <span className="control-label">{t.verifier.maxStackDepth}</span>
                   <span className="control-val" style={{ color: isOverflow ? "#F43F5E" : "#84CC16" }}>
                     {result.stack_bytes_used} B / {result.max_stack_bytes} B
                   </span>
@@ -99,7 +106,7 @@ export const VerifierLab: React.FC = () => {
               </div>
 
               <div className="control-row" style={{ marginBottom: 12 }}>
-                <span className="control-label">ESTIMATED BPF INSNS</span>
+                <span className="control-label">{t.verifier.estimatedInsns}</span>
                 <span className="control-val">
                   {result.estimated_insns} / {result.max_insns_limit.toLocaleString()}
                 </span>
@@ -107,11 +114,11 @@ export const VerifierLab: React.FC = () => {
 
               <div className="control-group">
                 <span className="control-label mono" style={{ fontSize: 11 }}>
-                  ALLOWLISTED BPF HELPERS DETECTED ({result.helpers_used.length})
+                  {t.verifier.helpersDetected} ({result.helpers_used.length})
                 </span>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {result.helpers_used.length === 0 ? (
-                    <span className="status-chip">NONE</span>
+                    <span className="status-chip">{t.verifier.none}</span>
                   ) : (
                     result.helpers_used.map((h) => (
                       <span key={h} className="status-chip cyan">
@@ -125,7 +132,7 @@ export const VerifierLab: React.FC = () => {
               {result.violations.length > 0 && (
                 <div style={{ marginTop: 14 }}>
                   <div className="mono" style={{ fontSize: 11, color: "#F43F5E", marginBottom: 8, fontWeight: 700 }}>
-                    VERIFIER DIAGNOSTICS ({result.violations.length})
+                    {t.verifier.diagnostics} ({result.violations.length})
                   </div>
                   <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                     {result.violations.map((v, idx) => (
@@ -144,8 +151,8 @@ export const VerifierLab: React.FC = () => {
 
           <div className="plate">
             <div className="plate-header">
-              <span className="plate-title">REGISTER STATE &amp; BYTECODE VERIFIER TRACE</span>
-              <span className="mono" style={{ fontSize: 10, color: "#64748B" }}>
+              <span className="plate-title">{t.verifier.traceTitle}</span>
+              <span className="mono" style={{ fontSize: 10, color: "#8C9DB5" }}>
                 kernel/bpf/verifier.c
               </span>
             </div>

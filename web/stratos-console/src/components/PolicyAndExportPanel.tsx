@@ -7,18 +7,21 @@ import {
   generateXdpProgramSource,
   verifyEbpfProgram,
 } from "../engines/ebpfEngine";
+import type { UiDictionary } from "../i18n";
 import { FlamegraphChart } from "./FlamegraphChart";
 
 interface PolicyAndExportPanelProps {
   mode: MeshMode;
   onModeChange: (m: MeshMode) => void;
   attackPpsMillions: number;
+  t: UiDictionary;
 }
 
 export const PolicyAndExportPanel: React.FC<PolicyAndExportPanelProps> = ({
   mode,
   onModeChange,
   attackPpsMillions,
+  t,
 }) => {
   const [workloadRps, setWorkloadRps] = useState<number>(85000);
   const [cfg, setCfg] = useState<PolicyExportConfig>({
@@ -73,29 +76,29 @@ export const PolicyAndExportPanel: React.FC<PolicyAndExportPanelProps> = ({
       {/* Profiler controls */}
       <div className="plate">
         <div className="plate-header">
-          <span className="plate-title">RING-BUFFER CPU PROFILER CONTROLS</span>
+          <span className="plate-title">{t.policy.profilerTitle}</span>
           <div className="scene-hud-group">
             <button
               type="button"
               className={`mini-btn ${mode === "ebpf_sockmap" ? "active" : ""}`}
               onClick={() => onModeChange("ebpf_sockmap")}
             >
-              CILIUM EBPF MODE
+              {t.policy.ebpfModeBtn}
             </button>
             <button
               type="button"
               className={`mini-btn ${mode === "istio_sidecar" ? "active" : ""}`}
               onClick={() => onModeChange("istio_sidecar")}
             >
-              ISTIO SIDECAR MODE
+              {t.policy.sidecarModeBtn}
             </button>
           </div>
         </div>
         <div className="plate-body">
           <div className="control-row" style={{ marginBottom: 6 }}>
-            <span className="control-label">CLUSTER APPLICATION WORKLOAD RPS</span>
+            <span className="control-label">{t.policy.workloadRpsLabel}</span>
             <span className="control-val">
-              {workloadRps.toLocaleString()} RPS // ATTACK FLOOD {attackPpsMillions.toFixed(1)}M PPS
+              {workloadRps.toLocaleString()} RPS // {t.policy.attackFloodLabel} {attackPpsMillions.toFixed(1)}M PPS
             </span>
           </div>
           <input
@@ -110,21 +113,21 @@ export const PolicyAndExportPanel: React.FC<PolicyAndExportPanelProps> = ({
       </div>
 
       {/* Interactive Flamegraph */}
-      <FlamegraphChart data={flameData} />
+      <FlamegraphChart data={flameData} t={t} />
 
       {/* Policy & XDP Generator Form */}
       <div className="plate">
         <div className="plate-header">
-          <span className="plate-title">PRODUCTION ARTIFACT GENERATOR // CILIUM POLICY + XDP C KERNEL PROG</span>
+          <span className="plate-title">{t.policy.generatorTitle}</span>
           <span className={`status-chip ${xdpVerify.verdict === "PASS" ? "lime" : "crimson"}`}>
-            GENERATED C VERIFIER: {xdpVerify.verdict} ({xdpVerify.stack_bytes_used}B STACK)
+            {t.policy.generatedCVerifier}: {xdpVerify.verdict} ({xdpVerify.stack_bytes_used}B STACK)
           </span>
         </div>
         <div className="plate-body">
           <div className="form-grid-4">
             <label className="control-group" style={{ marginBottom: 0 }}>
               <span className="control-label mono" style={{ fontSize: 10 }}>
-                K8S NAMESPACE
+                {t.policy.namespaceLabel}
               </span>
               <input
                 className="input-field"
@@ -134,7 +137,7 @@ export const PolicyAndExportPanel: React.FC<PolicyAndExportPanelProps> = ({
             </label>
             <label className="control-group" style={{ marginBottom: 0 }}>
               <span className="control-label mono" style={{ fontSize: 10 }}>
-                TARGET SERVICE LABEL
+                {t.policy.serviceLabel}
               </span>
               <input
                 className="input-field"
@@ -144,7 +147,7 @@ export const PolicyAndExportPanel: React.FC<PolicyAndExportPanelProps> = ({
             </label>
             <label className="control-group" style={{ marginBottom: 0 }}>
               <span className="control-label mono" style={{ fontSize: 10 }}>
-                ALLOWED CLIENT LABEL
+                {t.policy.clientLabel}
               </span>
               <input
                 className="input-field"
@@ -154,7 +157,7 @@ export const PolicyAndExportPanel: React.FC<PolicyAndExportPanelProps> = ({
             </label>
             <label className="control-group" style={{ marginBottom: 0 }}>
               <span className="control-label mono" style={{ fontSize: 10 }}>
-                INGRESS PORT / XDP PPS CAP
+                {t.policy.portCapLabel}
               </span>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1.3fr", gap: 6 }}>
                 <input
@@ -190,14 +193,14 @@ export const PolicyAndExportPanel: React.FC<PolicyAndExportPanelProps> = ({
                     className="mini-btn"
                     onClick={() => copyText("yaml", policyYaml)}
                   >
-                    {copiedKey === "yaml" ? "COPIED" : "COPY YAML"}
+                    {copiedKey === "yaml" ? t.policy.copied : t.policy.copyYaml}
                   </button>
                   <button
                     type="button"
                     className="mini-btn active"
                     onClick={() => downloadFile(`cilium-${cfg.serviceApp}-policy.yaml`, policyYaml)}
                   >
-                    EXPORT .YAML
+                    {t.policy.exportYaml}
                   </button>
                 </div>
               </div>
@@ -213,14 +216,14 @@ export const PolicyAndExportPanel: React.FC<PolicyAndExportPanelProps> = ({
                     className="mini-btn"
                     onClick={() => copyText("xdp", xdpSource)}
                   >
-                    {copiedKey === "xdp" ? "COPIED" : "COPY C"}
+                    {copiedKey === "xdp" ? t.policy.copied : t.policy.copyC}
                   </button>
                   <button
                     type="button"
                     className="mini-btn active"
                     onClick={() => downloadFile(`${cfg.serviceApp}_xdp_shield.bpf.c`, xdpSource)}
                   >
-                    EXPORT .BPF.C
+                    {t.policy.exportBpfC}
                   </button>
                 </div>
               </div>

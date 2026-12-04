@@ -1,4 +1,4 @@
-"""FastAPI Service for Stratos eBPF Mesh Kernel Observability & XDP DDoS Lab."""
+"""FastAPI Service for Stratos eBPF Mesh Kernel Observability, XDP DDoS & Tetragon Runtime Guard Lab."""
 
 from __future__ import annotations
 
@@ -7,26 +7,34 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.ebpf_engine import (
     EBPF_PROGRAM_PRESETS,
+    TETRAGON_ATTACK_PRESETS,
     FlamegraphRequest,
     FlamegraphResponse,
     MeshCompareRequest,
     MeshCompareResponse,
+    TetragonAuditSuiteResponse,
+    TetragonEvalRequest,
+    TetragonEvalResponse,
+    TetragonPolicyConfig,
     VerifierCheckRequest,
     VerifierCheckResponse,
     XdpDdosRequest,
     XdpDdosResponse,
     compare_service_mesh,
+    evaluate_tetragon_syscall,
     generate_flamegraph,
+    run_tetragon_audit_suite,
     simulate_xdp_ddos,
     verify_ebpf_program,
 )
 
 app = FastAPI(
     title="Stratos eBPF Mesh Kernel API",
-    version="1.0.0",
+    version="2.0.0",
     description=(
         "Deterministic Linux kernel eBPF Sockmap service mesh model, XDP NIC-driver DDoS "
-        "mitigation simulator, static eBPF bytecode verifier, and ring-buffer CPU profiler."
+        "mitigation simulator, static eBPF bytecode verifier, ring-buffer CPU profiler, "
+        "and Cilium Tetragon in-kernel runtime syscall enforcement engine."
     ),
 )
 
@@ -43,8 +51,8 @@ def health_check() -> dict[str, str]:
     return {
         "status": "healthy",
         "service": "stratos-ebpf-kernel",
-        "kernel_model": "linux-6.8-ebpf-xdp-sockmap",
-        "version": "1.0.0",
+        "kernel_model": "linux-6.8-ebpf-xdp-sockmap-tetragon",
+        "version": "2.0.0",
     }
 
 
@@ -71,3 +79,18 @@ def api_verifier_check(req: VerifierCheckRequest) -> VerifierCheckResponse:
 @app.post("/api/v1/profile/flamegraph", response_model=FlamegraphResponse)
 def api_profile_flamegraph(req: FlamegraphRequest) -> FlamegraphResponse:
     return generate_flamegraph(req)
+
+
+@app.get("/api/v1/tetragon/presets")
+def get_tetragon_presets() -> dict[str, dict[str, object]]:
+    return TETRAGON_ATTACK_PRESETS
+
+
+@app.post("/api/v1/tetragon/evaluate", response_model=TetragonEvalResponse)
+def api_tetragon_evaluate(req: TetragonEvalRequest) -> TetragonEvalResponse:
+    return evaluate_tetragon_syscall(req)
+
+
+@app.post("/api/v1/tetragon/audit-suite", response_model=TetragonAuditSuiteResponse)
+def api_tetragon_audit_suite(policy: TetragonPolicyConfig) -> TetragonAuditSuiteResponse:
+    return run_tetragon_audit_suite(policy)

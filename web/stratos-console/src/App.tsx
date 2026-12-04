@@ -5,14 +5,27 @@ import {
   compareServiceMesh,
   simulateXdpDdos,
 } from "./engines/ebpfEngine";
+import { DICTIONARIES, type Locale } from "./i18n";
 import { KernelPipeline3D } from "./components/KernelPipeline3D";
 import { LatencyWaterfallChart } from "./components/LatencyWaterfallChart";
 import { VerifierLab } from "./components/VerifierLab";
 import { PolicyAndExportPanel } from "./components/PolicyAndExportPanel";
+import { TetragonGuardLab } from "./components/TetragonGuardLab";
 
-type WorkbenchTab = "pipeline" | "verifier" | "policy";
+type WorkbenchTab = "pipeline" | "verifier" | "policy" | "tetragon";
+
+function loadInitialLocale(): Locale {
+  try {
+    const saved = window.localStorage.getItem("stratos_locale");
+    if (saved === "en" || saved === "vi") return saved;
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+  return "en";
+}
 
 export const App: React.FC = () => {
+  const [locale, setLocale] = useState<Locale>(loadInitialLocale);
   const [activeTab, setActiveTab] = useState<WorkbenchTab>("pipeline");
   const [mode, setMode] = useState<MeshMode>("ebpf_sockmap");
   const [podCount, setPodCount] = useState<number>(250);
@@ -23,7 +36,17 @@ export const App: React.FC = () => {
   const [nicSpeedGbps, setNicSpeedGbps] = useState<10 | 25 | 40 | 100>(100);
   const [floodActive, setFloodActive] = useState<boolean>(true);
 
+  const t = DICTIONARIES[locale];
   const nodeCount = Math.max(2, Math.min(200, Math.ceil(podCount / 22)));
+
+  const switchLocale = (next: Locale) => {
+    setLocale(next);
+    try {
+      window.localStorage.setItem("stratos_locale", next);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const meshData = useMemo(
     () =>
@@ -68,52 +91,90 @@ export const App: React.FC = () => {
     <div className="app-shell">
       <header className="top-header">
         <div className="brand-cluster">
-          <div className="brand-eyebrow">STRATOS // LINUX KERNEL 6.8 EBPF &amp; XDP OBSERVABILITY LAB</div>
+          <div className="brand-eyebrow">{t.eyebrow}</div>
           <h1 className="brand-title">
             <span>STRATOS EBPF MESH</span>
           </h1>
-          <div className="brand-sub">
-            Zero-Sidecar Sockmap Datapath, Pre-sk_buff XDP DDoS Mitigation &amp; Static Bytecode Verifier
-          </div>
+          <div className="brand-sub">{t.subtitle}</div>
         </div>
 
         <div className="header-telemetry">
+          <div className="lang-toggle" role="group" aria-label="Language switcher">
+            <button
+              type="button"
+              className={`lang-btn ${locale === "en" ? "active" : ""}`}
+              onClick={() => switchLocale("en")}
+            >
+              EN
+            </button>
+            <button
+              type="button"
+              className={`lang-btn ${locale === "vi" ? "active" : ""}`}
+              onClick={() => switchLocale("vi")}
+            >
+              VI
+            </button>
+          </div>
+
           <span className={`status-chip ${mode === "ebpf_sockmap" ? "lime" : "violet"}`}>
             <span className="pulse-dot" />
-            {mode === "ebpf_sockmap" ? "CILIUM EBPF SOCKMAP" : "ISTIO ENVOY SIDECAR"}
+            {mode === "ebpf_sockmap" ? t.modeChipEbpf : t.modeChipSidecar}
           </span>
           <span className={`status-chip ${floodActive ? "crimson" : "cyan"}`}>
-            {floodActive ? `FLOOD ACTIVE: ${attackPps.toFixed(1)}M PPS` : "INGRESS NOMINAL"}
+            {floodActive ? `${t.floodActivePrefix}: ${attackPps.toFixed(1)}M PPS` : t.ingressNominal}
           </span>
-          <span className="status-chip">DETERMINISTIC ENGINE PARITY // v1.0</span>
+          <span className="status-chip">{t.parityBadge}</span>
         </div>
       </header>
 
-      {/* 3 Workbench Tabs */}
+      {/* 4 Workbench Tabs */}
       <nav className="tab-bar" aria-label="Workbench Modules">
         <button
           type="button"
           className={`tab-btn ${activeTab === "pipeline" ? "active" : ""}`}
           onClick={() => setActiveTab("pipeline")}
         >
-          <span>01 // 3D KERNEL XDP PIPELINE &amp; DDOS SHIELD</span>
-          <span className="tab-tag">WEBGL + XDP</span>
+          <span className="tab-top-row">
+            <span className="tab-index">01 // PIPELINE</span>
+            <span className="tab-tag">{t.tabs.pipelineTag}</span>
+          </span>
+          <span className="tab-label">{t.tabs.pipelineTitle}</span>
         </button>
+
         <button
           type="button"
           className={`tab-btn ${activeTab === "verifier" ? "active" : ""}`}
           onClick={() => setActiveTab("verifier")}
         >
-          <span>02 // LIVE EBPF VERIFIER &amp; BYTECODE SAFETY LAB</span>
-          <span className="tab-tag">512B STACK / DAG</span>
+          <span className="tab-top-row">
+            <span className="tab-index">02 // VERIFIER</span>
+            <span className="tab-tag">{t.tabs.verifierTag}</span>
+          </span>
+          <span className="tab-label">{t.tabs.verifierTitle}</span>
         </button>
+
         <button
           type="button"
           className={`tab-btn ${activeTab === "policy" ? "active" : ""}`}
           onClick={() => setActiveTab("policy")}
         >
-          <span>03 // CILIUM NETWORK POLICY &amp; FLAMEGRAPH EXPORT</span>
-          <span className="tab-tag">99HZ + YAML/C</span>
+          <span className="tab-top-row">
+            <span className="tab-index">03 // PROFILER</span>
+            <span className="tab-tag">{t.tabs.policyTag}</span>
+          </span>
+          <span className="tab-label">{t.tabs.policyTitle}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === "tetragon" ? "active" : ""}`}
+          onClick={() => setActiveTab("tetragon")}
+        >
+          <span className="tab-top-row">
+            <span className="tab-index">04 // TETRAGON</span>
+            <span className="tab-tag">{t.tabs.tetragonTag}</span>
+          </span>
+          <span className="tab-label">{t.tabs.tetragonTitle}</span>
         </button>
       </nav>
 
@@ -122,40 +183,48 @@ export const App: React.FC = () => {
           {/* KPI Telemetry Strip */}
           <section className="kpi-strip" aria-label="Kernel Datapath Telemetry">
             <div className="kpi-card">
-              <span className="kpi-label">ACTIVE DATAPATH P99 LATENCY</span>
+              <span className="kpi-label">{t.kpi.activeP99}</span>
               <span className={`kpi-value ${mode === "ebpf_sockmap" ? "lime" : "violet"}`}>
                 {activeDatapath.p99_latency_ms.toFixed(2)} ms
               </span>
               <span className="kpi-sub">
-                eBPF {meshData.ebpf_sockmap.p99_latency_ms.toFixed(2)}ms vs Sidecar {meshData.istio_sidecar.p99_latency_ms.toFixed(2)}ms ({meshData.p99_speedup_factor.toFixed(1)}x)
+                {t.kpi.ebpfVsSidecar}: {meshData.ebpf_sockmap.p99_latency_ms.toFixed(2)}ms vs{" "}
+                {meshData.istio_sidecar.p99_latency_ms.toFixed(2)}ms ({meshData.p99_speedup_factor.toFixed(1)}x)
               </span>
             </div>
 
             <div className="kpi-card">
-              <span className="kpi-label">CLUSTER MEMORY SAVED ({podCount} PODS)</span>
+              <span className="kpi-label">
+                {t.kpi.clusterMemSaved} ({podCount} {t.kpi.podsUnit})
+              </span>
               <span className="kpi-value cyan">{(meshData.memory_saved_mb / 1024).toFixed(2)} GB</span>
               <span className="kpi-sub">
-                {meshData.memory_reduction_pct.toFixed(1)}% cut ({meshData.ebpf_sockmap.cluster_memory_mb.toFixed(0)}MB vs {meshData.istio_sidecar.cluster_memory_mb.toFixed(0)}MB)
+                {meshData.memory_reduction_pct.toFixed(1)}% {t.kpi.memCut} (
+                {meshData.ebpf_sockmap.cluster_memory_mb.toFixed(0)}MB vs{" "}
+                {meshData.istio_sidecar.cluster_memory_mb.toFixed(0)}MB)
               </span>
             </div>
 
             <div className="kpi-card">
-              <span className="kpi-label">PACKET PROCESSING COST ({mode === "ebpf_sockmap" ? "XDP" : "IPTABLES"})</span>
+              <span className="kpi-label">
+                {t.kpi.pktCost} ({mode === "ebpf_sockmap" ? "XDP" : "IPTABLES"})
+              </span>
               <span className={`kpi-value ${mode === "ebpf_sockmap" ? "lime" : "crimson"}`}>
                 {activeMitigation.ns_per_packet.toFixed(0)} ns/pkt
               </span>
               <span className="kpi-sub">
-                sk_buff alloc: {activeMitigation.sk_buff_allocated ? "YES (SLAB CHURN)" : "ZERO (DRIVER RING)"}
+                {activeMitigation.sk_buff_allocated ? t.kpi.skBuffChurn : t.kpi.skBuffZero}
               </span>
             </div>
 
             <div className="kpi-card">
-              <span className="kpi-label">POD CPU SATURATION UNDER FLOOD</span>
+              <span className="kpi-label">{t.kpi.podCpuUnderFlood}</span>
               <span className={`kpi-value ${activeMitigation.pod_cpu_saturation_pct === 0 ? "lime" : "crimson"}`}>
                 {floodActive ? `${activeMitigation.pod_cpu_saturation_pct.toFixed(1)}%` : "0.0%"}
               </span>
               <span className="kpi-sub">
-                Legit delivery: {floodActive ? `${activeMitigation.legitimate_delivery_pct.toFixed(1)}%` : "100.0%"} // {activeMitigation.status}
+                {t.kpi.legitDelivery}: {floodActive ? `${activeMitigation.legitimate_delivery_pct.toFixed(1)}%` : "100.0%"} //{" "}
+                {activeMitigation.status}
               </span>
             </div>
           </section>
@@ -164,15 +233,15 @@ export const App: React.FC = () => {
           <section className="grid-pipeline">
             <aside className="plate">
               <div className="plate-header">
-                <span className="plate-title">KERNEL DATAPATH &amp; DDOS CONTROLS</span>
-                <span className="mono" style={{ fontSize: 10, color: "#64748B" }}>
+                <span className="plate-title">{t.controls.panelTitle}</span>
+                <span className="mono" style={{ fontSize: 10, color: "#8C9DB5" }}>
                   16 vCPU RSS
                 </span>
               </div>
               <div className="plate-body">
                 <div className="control-group">
                   <div className="control-row">
-                    <span className="control-label">SERVICE MESH MODE</span>
+                    <span className="control-label">{t.controls.serviceMeshMode}</span>
                   </div>
                   <div className="segmented">
                     <button
@@ -180,14 +249,14 @@ export const App: React.FC = () => {
                       className={`seg-btn ${mode === "ebpf_sockmap" ? "active-lime" : ""}`}
                       onClick={() => setMode("ebpf_sockmap")}
                     >
-                      CILIUM EBPF
+                      {t.controls.ciliumEbpf}
                     </button>
                     <button
                       type="button"
                       className={`seg-btn ${mode === "istio_sidecar" ? "active-violet" : ""}`}
                       onClick={() => setMode("istio_sidecar")}
                     >
-                      ISTIO SIDECAR
+                      {t.controls.istioSidecar}
                     </button>
                   </div>
                 </div>
@@ -199,14 +268,14 @@ export const App: React.FC = () => {
                     onClick={triggerLaunchSynFlood}
                   >
                     {floodActive
-                      ? `HALT ${attackPps.toFixed(0)}M PPS ATTACK FLOOD`
-                      : "LAUNCH 25M PPS SYN-FLOOD"}
+                      ? `${t.controls.haltAttackPrefix} ${attackPps.toFixed(0)}M PPS FLOOD`
+                      : t.controls.launchSynFlood}
                   </button>
                 </div>
 
                 <div className="control-group">
                   <div className="control-row">
-                    <span className="control-label">ATTACK VECTOR</span>
+                    <span className="control-label">{t.controls.attackVector}</span>
                   </div>
                   <div className="segmented three">
                     <button
@@ -231,14 +300,14 @@ export const App: React.FC = () => {
                       UDP AMP
                     </button>
                   </div>
-                  <div className="mono" style={{ fontSize: 10, color: "#94A3B8" }}>
+                  <div className="mono" style={{ fontSize: 10, color: "#AEBFD4" }}>
                     {xdpData.cve_reference}
                   </div>
                 </div>
 
                 <div className="control-group">
                   <div className="control-row">
-                    <span className="control-label">DDOS FLOOD RATE</span>
+                    <span className="control-label">{t.controls.ddosFloodRate}</span>
                     <span className="control-val" style={{ color: "#F43F5E" }}>
                       {attackPps.toFixed(1)}M PPS ({xdpData.ingress_bandwidth_gbps.toFixed(1)} Gbps)
                     </span>
@@ -259,9 +328,9 @@ export const App: React.FC = () => {
 
                 <div className="control-group">
                   <div className="control-row">
-                    <span className="control-label">K8S CLUSTER PODS</span>
+                    <span className="control-label">{t.controls.clusterPods}</span>
                     <span className="control-val">
-                      {podCount} PODS / {nodeCount} NODES
+                      {podCount} {t.kpi.podsUnit} / {nodeCount} {t.controls.nodesUnit}
                     </span>
                   </div>
                   <input
@@ -276,7 +345,7 @@ export const App: React.FC = () => {
 
                 <div className="control-group">
                   <div className="control-row">
-                    <span className="control-label">RPC LOAD PER POD</span>
+                    <span className="control-label">{t.controls.rpcLoadPerPod}</span>
                     <span className="control-val">{rpsPerPod.toLocaleString()} RPS</span>
                   </div>
                   <input
@@ -291,7 +360,7 @@ export const App: React.FC = () => {
 
                 <div className="control-group">
                   <div className="control-row">
-                    <span className="control-label">NIC LINE RATE &amp; CRYPTO</span>
+                    <span className="control-label">{t.controls.nicLineRateCrypto}</span>
                   </div>
                   <div className="segmented three">
                     {([10, 25, 100] as const).map((g) => (
@@ -310,7 +379,7 @@ export const App: React.FC = () => {
                     className={`seg-btn ${mtlsEnabled ? "active-lime" : ""}`}
                     onClick={() => setMtlsEnabled((prev) => !prev)}
                   >
-                    MTLS CRYPTO: {mtlsEnabled ? "ENABLED (WIREGUARD / BORINGSSL)" : "PLAINTEXT"}
+                    {mtlsEnabled ? t.controls.mtlsOn : t.controls.mtlsOff}
                   </button>
                 </div>
               </div>
@@ -323,66 +392,71 @@ export const App: React.FC = () => {
               attackVector={attackVector}
               xdpResult={xdpData}
               p99Ms={activeDatapath.p99_latency_ms}
+              t={t}
             />
           </section>
 
           {/* Analytical Row: Waterfall/Scaling Chart + 4-Layer XDP vs iptables Collapse Table */}
           <section className="grid-two-col">
-            <LatencyWaterfallChart meshData={meshData} />
+            <LatencyWaterfallChart meshData={meshData} t={t} />
 
             <div className="plate">
               <div className="plate-header">
-                <span className="plate-title">KERNEL DDOS MITIGATION MATRIX // {attackPps.toFixed(1)}M PPS</span>
+                <span className="plate-title">
+                  {t.matrix.titlePrefix} // {attackPps.toFixed(1)}M PPS
+                </span>
                 <span className="status-chip lime">
-                  XDP CAPACITY: {xdpData.xdp_vs_iptables_capacity_ratio.toFixed(0)}x IPTABLES
+                  {t.matrix.xdpCapacityPrefix}: {xdpData.xdp_vs_iptables_capacity_ratio.toFixed(0)}x IPTABLES
                 </span>
               </div>
-              <div className="plate-body" style={{ overflowX: "auto" }}>
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>LAYER / HOOK</th>
-                      <th>SK_BUFF</th>
-                      <th>COST</th>
-                      <th>COLLAPSE</th>
-                      <th>LEGIT %</th>
-                      <th>POD CPU</th>
-                      <th>STATE</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {xdpData.layers.map((layer) => (
-                      <tr key={layer.layer}>
-                        <td>
-                          <div style={{ fontWeight: 700 }}>{layer.label}</div>
-                          <div style={{ fontSize: 10, color: "#64748B" }}>{layer.hook_point}</div>
-                        </td>
-                        <td style={{ color: layer.sk_buff_allocated ? "#F43F5E" : "#84CC16" }}>
-                          {layer.sk_buff_allocated ? "ALLOC" : "NONE"}
-                        </td>
-                        <td>{layer.ns_per_packet.toFixed(0)} ns</td>
-                        <td>{layer.collapse_threshold_mpps.toFixed(2)} Mpps</td>
-                        <td style={{ color: layer.legitimate_delivery_pct > 95 ? "#84CC16" : "#F43F5E" }}>
-                          {layer.legitimate_delivery_pct.toFixed(1)}%
-                        </td>
-                        <td>{layer.pod_cpu_saturation_pct.toFixed(1)}%</td>
-                        <td>
-                          <span
-                            className={`badge ${
-                              layer.status === "NOMINAL"
-                                ? "badge-nominal"
-                                : layer.status === "DEGRADED"
-                                  ? "badge-degraded"
-                                  : "badge-collapsed"
-                            }`}
-                          >
-                            {layer.status}
-                          </span>
-                        </td>
+              <div className="plate-body">
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>{t.matrix.colLayer}</th>
+                        <th className="nowrap">{t.matrix.colSkBuff}</th>
+                        <th className="nowrap">{t.matrix.colCost}</th>
+                        <th className="nowrap">{t.matrix.colCollapse}</th>
+                        <th className="nowrap">{t.matrix.colLegit}</th>
+                        <th className="nowrap">{t.matrix.colPodCpu}</th>
+                        <th className="nowrap">{t.matrix.colState}</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {xdpData.layers.map((layer) => (
+                        <tr key={layer.layer}>
+                          <td>
+                            <div style={{ fontWeight: 700 }}>{layer.label}</div>
+                            <div style={{ fontSize: 10, color: "#8C9DB5" }}>{layer.hook_point}</div>
+                          </td>
+                          <td className="nowrap" style={{ color: layer.sk_buff_allocated ? "#F43F5E" : "#84CC16" }}>
+                            {layer.sk_buff_allocated ? "ALLOC" : "NONE"}
+                          </td>
+                          <td className="nowrap">{layer.ns_per_packet.toFixed(0)} ns</td>
+                          <td className="nowrap">{layer.collapse_threshold_mpps.toFixed(2)} Mpps</td>
+                          <td className="nowrap" style={{ color: layer.legitimate_delivery_pct > 95 ? "#84CC16" : "#F43F5E" }}>
+                            {layer.legitimate_delivery_pct.toFixed(1)}%
+                          </td>
+                          <td className="nowrap">{layer.pod_cpu_saturation_pct.toFixed(1)}%</td>
+                          <td className="nowrap">
+                            <span
+                              className={`badge ${
+                                layer.status === "NOMINAL"
+                                  ? "badge-nominal"
+                                  : layer.status === "DEGRADED"
+                                    ? "badge-degraded"
+                                    : "badge-collapsed"
+                              }`}
+                            >
+                              {layer.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 <div
                   className="mono"
                   style={{
@@ -391,10 +465,10 @@ export const App: React.FC = () => {
                     background: "#0D121A",
                     border: "1px solid #243042",
                     fontSize: 11,
-                    color: "#94A3B8",
+                    color: "#AEBFD4",
                   }}
                 >
-                  WIRE MAX ({nicSpeedGbps}GbE @ {xdpData.packet_size_bytes}B):{" "}
+                  {t.matrix.wireMax} ({nicSpeedGbps}GbE @ {xdpData.packet_size_bytes}B):{" "}
                   <strong style={{ color: "#06B6D4" }}>{xdpData.wire_rate_max_mpps.toFixed(2)} Mpps</strong> //{" "}
                   {activeMitigation.kernel_verdict}
                 </div>
@@ -404,19 +478,22 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {activeTab === "verifier" && <VerifierLab />}
+      {activeTab === "verifier" && <VerifierLab t={t} />}
 
       {activeTab === "policy" && (
         <PolicyAndExportPanel
           mode={mode}
           onModeChange={setMode}
           attackPpsMillions={floodActive ? attackPps : 0.0}
+          t={t}
         />
       )}
 
+      {activeTab === "tetragon" && <TetragonGuardLab t={t} />}
+
       <footer className="footer-bar">
-        <span>STRATOS EBPF MESH // PRINCIPAL SYSTEMS ARCHITECTURE LAB (TRUONG VAN TINH / TVT987)</span>
-        <span>PYTHON 3.12 FASTAPI + TYPESCRIPT BROWSER TWIN // THREE.JS WEBGL PIPELINE</span>
+        <span>{t.footerLeft}</span>
+        <span>{t.footerRight}</span>
       </footer>
     </div>
   );
