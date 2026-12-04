@@ -36,6 +36,8 @@ body {
   min-height: 100vh;
   line-height: 1.45;
   max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior: contain;
 }
 
 code,
@@ -974,5 +976,164 @@ input[type="range"].crimson-slider {
   .status-chip {
     font-size: 10px;
     padding: 4px 8px;
+  }
+}
+
+/* Wave 9 VIP Pro Ultra Smoothness, FPS Telemetry & Studio Shortcuts */
+.tab-btn,
+.seg-btn,
+.mini-btn,
+.action-btn,
+.lang-btn,
+.kpi-card,
+.shortcut-trigger-btn {
+  transition:
+    background-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.grid-two-col .plate,
+.footer-bar {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+.table-scroll,
+.trace-list,
+.code-block {
+  overscroll-behavior: contain;
+}
+
+.fps-telemetry-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border: 1px solid rgba(132, 204, 22, 0.45);
+  background: var(--ebpf-lime-dim);
+  color: var(--ebpf-lime);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.fps-telemetry-pill.paused {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--warn-amber);
+}
+
+.fps-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.shortcut-trigger-btn {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.shortcut-trigger-btn:hover,
+.shortcut-trigger-btn.active {
+  border-color: var(--ebpf-lime);
+  background: var(--ebpf-lime-dim);
+  color: var(--ebpf-lime);
+}
+
+.studio-shortcut-pill {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  width: min(360px, calc(100vw - 24px));
+  background: rgba(17, 22, 32, 0.92);
+  border: 1px solid rgba(132, 204, 22, 0.45);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: shortcutPillIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shortcut-pill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.shortcut-pill-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ebpf-lime);
+}
+
+.shortcut-pill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.shortcut-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.shortcut-item kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border: 1px solid var(--border-active);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+@keyframes shortcutPillIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

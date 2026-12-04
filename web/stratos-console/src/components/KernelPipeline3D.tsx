@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import type { AttackVector, MeshMode, XdpDdosResponse } from "../engines/datapathEngine";
-import type { UiDictionary } from "../i18n";
+import type { Locale, UiDictionary } from "../i18n";
+import {
+  FpsTelemetryAccumulator,
+  clampFrameDelta,
+  expDampAlpha,
+} from "../utils/studioMotion";
 
 export type CameraPreset = "pipeline" | "xdp_edge" | "top";
 
@@ -13,6 +18,11 @@ interface KernelPipeline3DProps {
   xdpResult: XdpDdosResponse;
   p99Ms: number;
   t: UiDictionary;
+  isPaused?: boolean;
+  onTogglePause?: () => void;
+  cameraResetSeq?: number;
+  onResetCamera?: () => void;
+  locale?: Locale;
 }
 
 interface StageMeta {
@@ -99,8 +109,16 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
   xdpResult,
   p99Ms,
   t,
+  isPaused = false,
+  onTogglePause,
+  cameraResetSeq = 0,
+  onResetCamera,
+  locale = "en",
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const fpsPillRef = useRef<HTMLSpanElement | null>(null);
+  const syncLoopRef = useRef<(() => void) | null>(null);
+  const resetCameraInnerRef = useRef<(() => void) | null>(null);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("pipeline");
   const [selectedStageId, setSelectedStageId] = useState<string>("xdp_hook");
   const [webglUnavailable, setWebglUnavailable] = useState<boolean>(false);
@@ -110,11 +128,20 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     attackPpsMillions,
     floodActive,
     cameraPreset,
+    isPaused,
   });
 
   useEffect(() => {
-    liveStateRef.current = { mode, attackPpsMillions, floodActive, cameraPreset };
-  }, [mode, attackPpsMillions, floodActive, cameraPreset]);
+    liveStateRef.current = { mode, attackPpsMillions, floodActive, cameraPreset, isPaused };
+    syncLoopRef.current?.();
+  }, [mode, attackPpsMillions, floodActive, cameraPreset, isPaused]);
+
+  useEffect(() => {
+    if (cameraResetSeq > 0) {
+      setCameraPreset("pipeline");
+      resetCameraInnerRef.current?.();
+    }
+  }, [cameraResetSeq]);
 
   useEffect(() => {
     const container = hostRef.current;
@@ -456,35 +483,80 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     resizeObs?.observe(container);
 
     let rafId = 0;
-    const clock = new THREE.Clock();
+    let lastFrameTime = 0;
+    let simElapsed = 0;
+    let isTabVisible = typeof document !== "undefined" ? !document.hidden : true;
+    let isInViewport = true;
+    const fpsTracker = new FpsTelemetryAccumulator(500);
+    const reducedMotionMq =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    let prefersReduced = reducedMotionMq?.matches ?? false;
 
-    const animate = () => {
+    const baseVec = new THREE.Vector3();
+    const targetPos = new THREE.Vector3();
+    const targetLook = new THREE.Vector3();
+
+    const setFpsLabel = (text: string) => {
+      if (fpsPillRef.current && fpsPillRef.current.textContent !== text) {
+        fpsPillRef.current.textContent = text;
+      }
+    };
+
+    const shouldRun = () => isTabVisible && isInViewport && !liveStateRef.current.isPaused;
+
+    const stopLoop = () => {
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      lastFrameTime = 0;
+      fpsTracker.reset(0);
+      setFpsLabel(liveStateRef.current.isPaused ? "PAUSED | 0.0 ms" : "IDLE | 0.0 ms");
+    };
+
+    const animate = (now: number) => {
+      if (!shouldRun()) {
+        stopLoop();
+        return;
+      }
       rafId = requestAnimationFrame(animate);
-      const dt = Math.min(clock.getDelta(), 0.05);
-      const elapsed = clock.elapsedTime;
+      const dt = lastFrameTime > 0 ? Math.min(clampFrameDelta(now, lastFrameTime, 0.05), 0.05) : 0;
+      lastFrameTime = now;
+
+      const sample = fpsTracker.recordFrame(now);
+      if (sample) {
+        setFpsLabel(prefersReduced ? `REDUCED | ${sample.frameMs.toFixed(1)} ms` : sample.label);
+      }
+
+      const simDt = prefersReduced ? 0 : dt;
+      simElapsed += simDt;
+      const elapsed = simElapsed;
       const { mode: curMode, attackPpsMillions: curPps, floodActive: curFlood, cameraPreset: curPreset } =
         liveStateRef.current;
 
       const isEbpf = curMode === "ebpf_sockmap";
       const activeAttackCount = curFlood ? Math.min(72, Math.max(12, Math.round((curPps / 40) * 72))) : 0;
 
-      // Smooth camera transition + orbit offset
+      // Smooth frame-rate independent exponential camera transition + orbit offset
       const targetCfg = CAMERA_TARGETS[curPreset];
-      const baseVec = new THREE.Vector3(...targetCfg.pos).multiplyScalar(zoomScale);
+      baseVec.set(...targetCfg.pos).multiplyScalar(zoomScale);
       const cosY = Math.cos(orbitYawOffset);
       const sinY = Math.sin(orbitYawOffset);
       const rotX = baseVec.x * cosY - baseVec.z * sinY;
       const rotZ = baseVec.x * sinY + baseVec.z * cosY;
-      const targetPos = new THREE.Vector3(rotX, Math.max(1.5, baseVec.y + orbitPitchOffset * 8), rotZ);
-      const targetLook = new THREE.Vector3(...targetCfg.look);
+      targetPos.set(rotX, Math.max(1.5, baseVec.y + orbitPitchOffset * 8), rotZ);
+      targetLook.set(...targetCfg.look);
 
-      camera.position.lerp(targetPos, 0.075);
-      currentLook.lerp(targetLook, 0.075);
+      const camAlpha = dt > 0 ? expDampAlpha(5.2, dt) : 0.08;
+      camera.position.lerp(targetPos, camAlpha);
+      currentLook.lerp(targetLook, camAlpha);
       camera.lookAt(currentLook);
 
       // Animate stage architecture
-      nicRing.rotation.x += dt * (curFlood ? 2.6 : 0.9);
-      nicInner.rotation.x -= dt * 1.4;
+      nicRing.rotation.x += simDt * (curFlood ? 2.6 : 0.9);
+      nicInner.rotation.x -= simDt * 1.4;
 
       shieldMesh.rotation.x = elapsed * 0.55;
       shieldMat.opacity = isEbpf ? (curFlood ? 0.42 + Math.sin(elapsed * 14) * 0.14 : 0.3) : 0.06;
@@ -531,11 +603,11 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
           pkt.mesh.visible = true;
 
           if (pkt.deflected) {
-            pkt.deflectTime += dt;
-            pkt.mesh.position.addScaledVector(pkt.deflectVel, dt);
-            pkt.deflectVel.y -= 14.0 * dt;
-            pkt.mesh.rotation.x += dt * 9;
-            pkt.mesh.rotation.y += dt * 7;
+            pkt.deflectTime += simDt;
+            pkt.mesh.position.addScaledVector(pkt.deflectVel, simDt);
+            pkt.deflectVel.y -= 14.0 * simDt;
+            pkt.mesh.rotation.x += simDt * 9;
+            pkt.mesh.rotation.y += simDt * 7;
             const s = Math.max(0.01, 1.0 - pkt.deflectTime * 1.9);
             pkt.mesh.scale.setScalar(s);
             if (pkt.deflectTime > 0.52) {
@@ -547,7 +619,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
           }
 
           const speedMult = 1.0 + (curPps / 40) * 0.9;
-          pkt.progress += dt * pkt.speed * speedMult;
+          pkt.progress += simDt * pkt.speed * speedMult;
 
           if (isEbpf && pkt.progress >= 0.25) {
             // Slam into XDP lime shield at x = -5.5 and shatter downward!
@@ -557,7 +629,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
             pkt.deflectVel.set(
               -3.5 - Math.abs(Math.sin(pkt.phase)) * 3.5,
               1.6 + Math.cos(pkt.phase) * 2.6,
-              (Math.sin(pkt.phase * 2.3)) * 4.5,
+              Math.sin(pkt.phase * 2.3) * 4.5,
             );
             continue;
           }
@@ -572,11 +644,11 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
             y = 0.35 + Math.sin(u * Math.PI) * 3.25;
           }
           pkt.mesh.position.set(x, y, pkt.laneZ);
-          pkt.mesh.rotation.z += dt * 6;
+          pkt.mesh.rotation.z += simDt * 6;
         } else {
           // Legitimate RPC packets
           const speedScale = isEbpf ? 1.25 : curFlood ? 0.28 : 0.55;
-          pkt.progress += dt * pkt.speed * speedScale;
+          pkt.progress += simDt * pkt.speed * speedScale;
           if (pkt.progress > 1.0) pkt.progress -= 1.0;
 
           const x = -11.0 + pkt.progress * 22.0;
@@ -594,16 +666,122 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       renderer.render(scene, camera);
     };
 
-    animate();
+    const startLoop = () => {
+      if (rafId !== 0 || !shouldRun()) return;
+      lastFrameTime = 0;
+      fpsTracker.reset(0);
+      rafId = requestAnimationFrame(animate);
+    };
+
+    syncLoopRef.current = () => {
+      if (shouldRun()) {
+        startLoop();
+      } else {
+        stopLoop();
+        renderer.render(scene, camera);
+      }
+    };
+
+    resetCameraInnerRef.current = () => {
+      orbitYawOffset = 0;
+      orbitPitchOffset = 0;
+      zoomScale = 1.0;
+      if (!shouldRun()) {
+        camera.position.set(...CAMERA_TARGETS.pipeline.pos);
+        currentLook.set(...CAMERA_TARGETS.pipeline.look);
+        camera.lookAt(currentLook);
+        renderer.render(scene, camera);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      isTabVisible = !document.hidden;
+      if (isTabVisible) {
+        startLoop();
+      } else {
+        stopLoop();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    const onReducedMotionChange = (ev: MediaQueryListEvent) => {
+      prefersReduced = ev.matches;
+    };
+    reducedMotionMq?.addEventListener?.("change", onReducedMotionChange);
+
+    const intersectionObs =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            (entries) => {
+              const visible = entries.some(
+                (entry) => entry.isIntersecting && entry.intersectionRatio >= 0.05,
+              );
+              isInViewport = visible;
+              if (visible) {
+                startLoop();
+              } else {
+                stopLoop();
+              }
+            },
+            { threshold: 0.05 },
+          )
+        : null;
+    intersectionObs?.observe(container);
+
+    // Render initial frame and start visibility/viewport-guarded rAF loop
+    renderer.render(scene, camera);
+    if (shouldRun()) {
+      startLoop();
+    } else {
+      stopLoop();
+    }
 
     return () => {
-      cancelAnimationFrame(rafId);
+      syncLoopRef.current = null;
+      resetCameraInnerRef.current = null;
+      stopLoop();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       renderer.domElement.removeEventListener("wheel", onWheel);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      reducedMotionMq?.removeEventListener?.("change", onReducedMotionChange);
       resizeObs?.disconnect();
+      intersectionObs?.disconnect();
+
+      // P0 FIX: Complete recursive Three.js geometry, material & texture disposal
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      const disposedTexs = new Set<THREE.Texture>();
+      scene.traverse((obj) => {
+        const meshLike = obj as {
+          geometry?: THREE.BufferGeometry;
+          material?: THREE.Material | THREE.Material[];
+        };
+        if (meshLike.geometry && !disposedGeos.has(meshLike.geometry)) {
+          meshLike.geometry.dispose();
+          disposedGeos.add(meshLike.geometry);
+        }
+        if (meshLike.material) {
+          const mats = Array.isArray(meshLike.material) ? meshLike.material : [meshLike.material];
+          for (const mat of mats) {
+            for (const val of Object.values(mat)) {
+              if (val && typeof val === "object" && "isTexture" in val) {
+                const tex = val as THREE.Texture;
+                if (!disposedTexs.has(tex)) {
+                  tex.dispose();
+                  disposedTexs.add(tex);
+                }
+              }
+            }
+            if (!disposedMats.has(mat)) {
+              mat.dispose();
+              disposedMats.add(mat);
+            }
+          }
+        }
+      });
       renderer.dispose();
     };
   }, []);
@@ -619,6 +797,13 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
           {t.scene.titlePrefix} // {mode === "ebpf_sockmap" ? t.scene.fastpathSuffix : t.scene.sidecarSuffix}
         </span>
         <div className="scene-hud-group">
+          <span
+            className={`fps-telemetry-pill mono ${isPaused ? "paused" : ""}`}
+            title={locale === "vi" ? "Tần số khung hình 3D trực tiếp" : "Live 3D Frame Telemetry"}
+          >
+            <span className="fps-dot" aria-hidden="true" />
+            <span ref={fpsPillRef}>{isPaused ? "PAUSED | 0.0 ms" : "60 FPS | 16.7 ms"}</span>
+          </span>
           <button
             type="button"
             className={`mini-btn ${cameraPreset === "pipeline" ? "active" : ""}`}
@@ -640,6 +825,27 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
           >
             {t.scene.camTop}
           </button>
+          {onTogglePause && (
+            <button
+              type="button"
+              className={`mini-btn ${isPaused ? "active" : ""}`}
+              onClick={onTogglePause}
+              title="Space"
+              aria-pressed={isPaused}
+            >
+              {isPaused ? (locale === "vi" ? "CHẠY" : "PLAY") : locale === "vi" ? "DỪNG" : "PAUSE"}
+            </button>
+          )}
+          {onResetCamera && (
+            <button
+              type="button"
+              className="mini-btn"
+              onClick={onResetCamera}
+              title="R"
+            >
+              {locale === "vi" ? "ĐẶT LẠI" : "RESET"}
+            </button>
+          )}
         </div>
       </div>
 
