@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+
+# Node / Frontend
+node_modules/
+web/stratos-console/dist/
+*.local
+.DS_Store
+
+# IDE
+.vscode/
+.idea/

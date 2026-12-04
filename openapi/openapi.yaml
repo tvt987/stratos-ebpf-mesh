@@ -1,0 +1,521 @@
+openapi: 3.1.0
+info:
+  title: Stratos eBPF Mesh Kernel API
+  version: 1.0.0
+  description: >
+    Deterministic Linux kernel networking physics API modeling Cilium eBPF Sockmap
+    (BPF_PROG_TYPE_SK_MSG) vs Istio Envoy Sidecar datapaths, pre-sk_buff XDP_DROP DDoS
+    mitigation vs iptables netfilter collapse thresholds, static Linux eBPF bytecode
+    verifier safety invariants, and 99Hz BPF_MAP_TYPE_RINGBUF CPU flamegraph profiles.
+  contact:
+    name: Truong Van Tinh
+    url: https://github.com/tvt987/stratos-ebpf-mesh
+servers:
+  - url: http://localhost:8080
+    description: Local FastAPI kernel engine
+paths:
+  /health:
+    get:
+      summary: Service health & kernel physics model version
+      operationId: healthCheck
+      responses:
+        "200":
+          description: Service operational
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service, kernel_model, version]
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  service:
+                    type: string
+                    example: stratos-ebpf-kernel
+                  kernel_model:
+                    type: string
+                    example: linux-6.8-ebpf-xdp-sockmap
+                  version:
+                    type: string
+                    example: 1.0.0
+  /api/v1/mesh/compare:
+    post:
+      summary: Compare Cilium eBPF Sockmap vs Istio Envoy Sidecar datapath latency & memory
+      operationId: compareServiceMesh
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MeshCompareRequest"
+      responses:
+        "200":
+          description: Side-by-side datapath latency breakdown, cluster memory/CPU savings, and 10-2000 pod scaling curve
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeshCompareResponse"
+  /api/v1/xdp/simulate-ddos:
+    post:
+      summary: Simulate volumetric DDoS mitigation across XDP, TC eBPF, iptables, and Userspace Envoy
+      operationId: simulateXdpDdos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/XdpDdosRequest"
+      responses:
+        "200":
+          description: Per-layer kernel drop telemetry, sk_buff allocation status, collapse thresholds, and pod CPU saturation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/XdpDdosResponse"
+  /api/v1/verifier/presets:
+    get:
+      summary: Retrieve built-in safe and buggy eBPF C program presets
+      operationId: getVerifierPresets
+      responses:
+        "200":
+          description: Map of preset identifiers to program metadata and restricted C source code
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    title:
+                      type: string
+                    code:
+                      type: string
+  /api/v1/verifier/check:
+    post:
+      summary: Run static Linux eBPF verifier invariant checks on candidate C source
+      operationId: verifyEbpfProgram
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VerifierCheckRequest"
+      responses:
+        "200":
+          description: Verifier PASS/REJECT verdict, stack depth, register trace, and safety violations
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VerifierCheckResponse"
+  /api/v1/profile/flamegraph:
+    post:
+      summary: Generate deterministic 99Hz ring-buffer CPU flamegraph spans
+      operationId: generateFlamegraph
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FlamegraphRequest"
+      responses:
+        "200":
+          description: Hierarchical flamegraph stack frames and CPU domain breakdown
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FlamegraphResponse"
+components:
+  schemas:
+    MeshCompareRequest:
+      type: object
+      properties:
+        pod_count:
+          type: integer
+          minimum: 10
+          maximum: 2000
+          default: 250
+        node_count:
+          type: integer
+          minimum: 1
+          maximum: 200
+          default: 12
+        rps_per_pod:
+          type: number
+          minimum: 10
+          maximum: 50000
+          default: 1200
+        payload_bytes:
+          type: integer
+          minimum: 64
+          maximum: 65536
+          default: 2048
+        mtls_enabled:
+          type: boolean
+          default: true
+    HopStageLatency:
+      type: object
+      required: [stage_id, label, domain, latency_us]
+      properties:
+        stage_id:
+          type: string
+        label:
+          type: string
+        domain:
+          type: string
+          enum: [userspace_app, kernel_ebpf, kernel_netfilter, userspace_sidecar]
+        latency_us:
+          type: number
+    DatapathProfile:
+      type: object
+      required:
+        - architecture
+        - label
+        - p50_latency_ms
+        - p99_latency_ms
+        - p50_latency_us
+        - p99_latency_us
+        - socket_buffer_copies
+        - context_switches_per_hop
+        - tcp_ip_stack_traversals
+        - cluster_memory_mb
+        - cluster_cpu_cores
+        - stages
+      properties:
+        architecture:
+          type: string
+          enum: [ebpf_sockmap, istio_sidecar]
+        label:
+          type: string
+        p50_latency_ms:
+          type: number
+        p99_latency_ms:
+          type: number
+        p50_latency_us:
+          type: number
+        p99_latency_us:
+          type: number
+        socket_buffer_copies:
+          type: integer
+        context_switches_per_hop:
+          type: integer
+        tcp_ip_stack_traversals:
+          type: integer
+        cluster_memory_mb:
+          type: number
+        cluster_cpu_cores:
+          type: number
+        stages:
+          type: array
+          items:
+            $ref: "#/components/schemas/HopStageLatency"
+    ScalingPoint:
+      type: object
+      required: [pod_count, node_count, sidecar_memory_mb, ebpf_memory_mb, sidecar_p99_ms, ebpf_p99_ms]
+      properties:
+        pod_count:
+          type: integer
+        node_count:
+          type: integer
+        sidecar_memory_mb:
+          type: number
+        ebpf_memory_mb:
+          type: number
+        sidecar_p99_ms:
+          type: number
+        ebpf_p99_ms:
+          type: number
+    MeshCompareResponse:
+      type: object
+      required:
+        - request
+        - ebpf_sockmap
+        - istio_sidecar
+        - p99_speedup_factor
+        - p99_latency_saved_ms
+        - memory_saved_mb
+        - memory_reduction_pct
+        - cpu_cores_saved
+        - cpu_reduction_pct
+        - scaling_curve
+      properties:
+        request:
+          $ref: "#/components/schemas/MeshCompareRequest"
+        ebpf_sockmap:
+          $ref: "#/components/schemas/DatapathProfile"
+        istio_sidecar:
+          $ref: "#/components/schemas/DatapathProfile"
+        p99_speedup_factor:
+          type: number
+        p99_latency_saved_ms:
+          type: number
+        memory_saved_mb:
+          type: number
+        memory_reduction_pct:
+          type: number
+        cpu_cores_saved:
+          type: number
+        cpu_reduction_pct:
+          type: number
+        scaling_curve:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScalingPoint"
+    XdpDdosRequest:
+      type: object
+      properties:
+        attack_pps_millions:
+          type: number
+          minimum: 1
+          maximum: 40
+          default: 25
+        legitimate_pps_millions:
+          type: number
+          minimum: 0.05
+          maximum: 10
+          default: 0.85
+        attack_vector:
+          type: string
+          enum: [syn_flood, http2_rapid_reset, udp_amplification]
+          default: syn_flood
+        nic_speed_gbps:
+          type: integer
+          enum: [10, 25, 40, 100]
+          default: 100
+        cpu_cores:
+          type: integer
+          minimum: 4
+          maximum: 128
+          default: 16
+    LayerMitigationResult:
+      type: object
+      required:
+        - layer
+        - label
+        - hook_point
+        - sk_buff_allocated
+        - ns_per_packet
+        - collapse_threshold_mpps
+        - dropped_attack_mpps
+        - leaked_attack_mpps
+        - legitimate_forwarded_mpps
+        - legitimate_delivery_pct
+        - nic_rx_cpu_pct
+        - pod_cpu_saturation_pct
+        - status
+        - kernel_verdict
+      properties:
+        layer:
+          type: string
+          enum: [xdp_native, tc_ebpf, iptables_raw, userspace_envoy]
+        label:
+          type: string
+        hook_point:
+          type: string
+        sk_buff_allocated:
+          type: boolean
+        ns_per_packet:
+          type: number
+        collapse_threshold_mpps:
+          type: number
+        dropped_attack_mpps:
+          type: number
+        leaked_attack_mpps:
+          type: number
+        legitimate_forwarded_mpps:
+          type: number
+        legitimate_delivery_pct:
+          type: number
+        nic_rx_cpu_pct:
+          type: number
+        pod_cpu_saturation_pct:
+          type: number
+        status:
+          type: string
+          enum: [NOMINAL, DEGRADED, COLLAPSED]
+        kernel_verdict:
+          type: string
+    XdpDdosResponse:
+      type: object
+      required:
+        - request
+        - packet_size_bytes
+        - wire_rate_max_mpps
+        - total_ingress_mpps
+        - ingress_bandwidth_gbps
+        - cve_reference
+        - layers
+        - xdp_vs_iptables_capacity_ratio
+      properties:
+        request:
+          $ref: "#/components/schemas/XdpDdosRequest"
+        packet_size_bytes:
+          type: integer
+        wire_rate_max_mpps:
+          type: number
+        total_ingress_mpps:
+          type: number
+        ingress_bandwidth_gbps:
+          type: number
+        cve_reference:
+          type: string
+        layers:
+          type: array
+          items:
+            $ref: "#/components/schemas/LayerMitigationResult"
+        xdp_vs_iptables_capacity_ratio:
+          type: number
+    VerifierCheckRequest:
+      type: object
+      required: [source_code]
+      properties:
+        program_name:
+          type: string
+          default: xdp_syn_shield.bpf.c
+        source_code:
+          type: string
+          minLength: 10
+    VerifierViolation:
+      type: object
+      required: [code, severity, line, register_state, message]
+      properties:
+        code:
+          type: string
+        severity:
+          type: string
+          enum: [ERROR, WARNING]
+        line:
+          type: integer
+        register_state:
+          type: string
+        message:
+          type: string
+    VerifierTraceStep:
+      type: object
+      required: [insn_idx, bytecode, register_annotation, status]
+      properties:
+        insn_idx:
+          type: integer
+        bytecode:
+          type: string
+        register_annotation:
+          type: string
+        status:
+          type: string
+          enum: [OK, FAIL]
+    VerifierCheckResponse:
+      type: object
+      required:
+        - program_name
+        - verdict
+        - program_section
+        - stack_bytes_used
+        - max_stack_bytes
+        - estimated_insns
+        - max_insns_limit
+        - helpers_used
+        - violations
+        - register_trace
+        - summary
+      properties:
+        program_name:
+          type: string
+        verdict:
+          type: string
+          enum: [PASS, REJECT]
+        program_section:
+          type: string
+        stack_bytes_used:
+          type: integer
+        max_stack_bytes:
+          type: integer
+        estimated_insns:
+          type: integer
+        max_insns_limit:
+          type: integer
+        helpers_used:
+          type: array
+          items:
+            type: string
+        violations:
+          type: array
+          items:
+            $ref: "#/components/schemas/VerifierViolation"
+        register_trace:
+          type: array
+          items:
+            $ref: "#/components/schemas/VerifierTraceStep"
+        summary:
+          type: string
+    FlamegraphRequest:
+      type: object
+      properties:
+        mode:
+          type: string
+          enum: [ebpf_sockmap, istio_sidecar]
+          default: ebpf_sockmap
+        attack_pps_millions:
+          type: number
+          minimum: 0
+          maximum: 40
+          default: 25
+        workload_rps:
+          type: integer
+          minimum: 1000
+          maximum: 500000
+          default: 50000
+    FlamegraphSpan:
+      type: object
+      required: [id, symbol, layer, depth, start_pct, width_pct, samples, description]
+      properties:
+        id:
+          type: string
+        parent_id:
+          type: ["string", "null"]
+        symbol:
+          type: string
+        layer:
+          type: string
+          enum: [hardware_nic, kernel_xdp, kernel_net, bpf_prog, userspace_proxy, app_runtime]
+        depth:
+          type: integer
+        start_pct:
+          type: number
+        width_pct:
+          type: number
+        samples:
+          type: integer
+        description:
+          type: string
+    FlamegraphResponse:
+      type: object
+      required:
+        - request
+        - total_samples
+        - sampling_hz
+        - app_useful_cpu_pct
+        - kernel_network_cpu_pct
+        - proxy_overhead_cpu_pct
+        - xdp_filter_cpu_pct
+        - spans
+      properties:
+        request:
+          $ref: "#/components/schemas/FlamegraphRequest"
+        total_samples:
+          type: integer
+        sampling_hz:
+          type: integer
+        app_useful_cpu_pct:
+          type: number
+        kernel_network_cpu_pct:
+          type: number
+        proxy_overhead_cpu_pct:
+          type: number
+        xdp_filter_cpu_pct:
+          type: number
+        spans:
+          type: array
+          items:
+            $ref: "#/components/schemas/FlamegraphSpan"

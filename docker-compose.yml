@@ -1,0 +1,29 @@
+services:
+  ebpf-kernel-api:
+    build:
+      context: ./services/ebpf-kernel-python
+      dockerfile: Dockerfile
+    container_name: stratos-ebpf-kernel
+    ports:
+      - "8080:8080"
+    environment:
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  stratos-console:
+    image: node:22-alpine
+    container_name: stratos-ebpf-console
+    working_dir: /app
+    volumes:
+      - ./web/stratos-console:/app
+    ports:
+      - "5173:5173"
+    command: sh -c "npm ci && npm run dev -- --host 0.0.0.0"
+    depends_on:
+      ebpf-kernel-api:
+        condition: service_healthy
