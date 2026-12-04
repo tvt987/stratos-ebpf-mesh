@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { HopStageLatency, MeshCompareResponse, StageDomain } from "../engines/ebpfEngine";
+import type { HopStageLatency, MeshCompareResponse, StageDomain } from "../engines/datapathEngine";
 import type { UiDictionary } from "../i18n";
 
 interface LatencyWaterfallChartProps {

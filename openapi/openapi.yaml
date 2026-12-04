@@ -1,13 +1,14 @@
 openapi: 3.1.0
 info:
   title: Stratos eBPF Mesh Kernel API
-  version: 2.0.0
+  version: 3.0.0
   description: >
     Deterministic Linux kernel networking & runtime security API modeling Cilium eBPF Sockmap
     (BPF_PROG_TYPE_SK_MSG) vs Istio Envoy Sidecar datapaths, pre-sk_buff XDP_DROP DDoS
     mitigation vs iptables netfilter collapse thresholds, static Linux eBPF bytecode
-    verifier safety invariants, 99Hz BPF_MAP_TYPE_RINGBUF CPU flamegraph profiles, and
-    Cilium Tetragon in-kernel TracingPolicy syscall enforcement.
+    verifier safety invariants, 99Hz BPF_MAP_TYPE_RINGBUF CPU flamegraph profiles,
+    Cilium Tetragon in-kernel TracingPolicy syscall enforcement, and Google Maglev L4
+    consistent hashing + Cilium kernel WireGuard encryption benchmarks.
   contact:
     name: Truong Van Tinh
     url: https://github.com/tvt987/stratos-ebpf-mesh
@@ -36,10 +37,10 @@ paths:
                     example: stratos-ebpf-kernel
                   kernel_model:
                     type: string
-                    example: linux-6.8-ebpf-xdp-sockmap-tetragon
+                    example: linux-6.8-ebpf-xdp-sockmap-tetragon-maglev
                   version:
                     type: string
-                    example: 2.0.0
+                    example: 3.0.0
   /api/v1/mesh/compare:
     post:
       summary: Compare Cilium eBPF Sockmap vs Istio Envoy Sidecar datapath latency & memory
@@ -57,6 +58,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MeshCompareResponse"
+  /api/v1/mesh/maglev-encryption:
+    post:
+      summary: Simulate Google Maglev L4 consistent hashing vs naive modulo and Cilium Kernel WireGuard vs Envoy mTLS
+      operationId: simulateMaglevAndEncryption
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MaglevEncryptionRequest"
+      responses:
+        "200":
+          description: Maglev permutation load skew, node drain disruption ratio vs naive modulo, WireGuard vs mTLS benchmarks, and Cilium ConfigMap YAML
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MaglevEncryptionResponse"
   /api/v1/xdp/simulate-ddos:
     post:
       summary: Simulate volumetric DDoS mitigation across XDP, TC eBPF, iptables, and Userspace Envoy
@@ -773,4 +791,171 @@ components:
           items:
             $ref: "#/components/schemas/TetragonAuditScenarioSummary"
         tracing_policy_yaml:
+          type: string
+    MaglevEncryptionRequest:
+      type: object
+      properties:
+        backend_pods:
+          type: integer
+          minimum: 4
+          maximum: 16
+          default: 12
+        failed_backend_count:
+          type: integer
+          minimum: 0
+          maximum: 4
+          default: 1
+        table_size:
+          type: integer
+          enum: [251, 509, 1021, 2039, 4093]
+          default: 1021
+        active_flows:
+          type: integer
+          minimum: 1000
+          maximum: 50000
+          default: 10000
+        cpu_cores:
+          type: integer
+          minimum: 4
+          maximum: 64
+          default: 16
+        mtu_bytes:
+          type: integer
+          enum: [1500, 9000]
+          default: 1500
+        encryption_mode:
+          type: string
+          enum: [cilium_wireguard, istio_mtls, plaintext]
+          default: cilium_wireguard
+    MaglevBackendStats:
+      type: object
+      required:
+        - pod_id
+        - status
+        - maglev_slots_before
+        - maglev_slots_after
+        - maglev_flows_before
+        - maglev_flows_after
+        - maglev_share_after_pct
+        - modulo_flows_after
+        - modulo_share_after_pct
+      properties:
+        pod_id:
+          type: string
+        status:
+          type: string
+          enum: [HEALTHY, DRAINED]
+        maglev_slots_before:
+          type: integer
+        maglev_slots_after:
+          type: integer
+        maglev_flows_before:
+          type: integer
+        maglev_flows_after:
+          type: integer
+        maglev_share_after_pct:
+          type: number
+        modulo_flows_after:
+          type: integer
+        modulo_share_after_pct:
+          type: number
+    EncryptionProfile:
+      type: object
+      required:
+        - mode
+        - label
+        - cipher_suite
+        - execution_domain
+        - throughput_gbps_per_core
+        - cluster_aggregate_gbps
+        - p50_latency_ms
+        - p99_latency_ms
+        - cpu_crypto_overhead_pct
+        - userspace_buffer_copies
+        - handshake_mechanism
+      properties:
+        mode:
+          type: string
+          enum: [cilium_wireguard, istio_mtls, plaintext]
+        label:
+          type: string
+        cipher_suite:
+          type: string
+        execution_domain:
+          type: string
+          enum: [kernel_wireguard, userspace_envoy_mtls, kernel_plaintext]
+        throughput_gbps_per_core:
+          type: number
+        cluster_aggregate_gbps:
+          type: number
+        p50_latency_ms:
+          type: number
+        p99_latency_ms:
+          type: number
+        cpu_crypto_overhead_pct:
+          type: number
+        userspace_buffer_copies:
+          type: integer
+        handshake_mechanism:
+          type: string
+    MaglevEncryptionResponse:
+      type: object
+      required:
+        - request
+        - healthy_backends_after
+        - drained_pods
+        - maglev_disrupted_flows
+        - maglev_disruption_pct
+        - maglev_theoretical_ideal_pct
+        - modulo_disrupted_flows
+        - modulo_disruption_pct
+        - disruption_reduction_factor
+        - maglev_max_load_skew_pct
+        - modulo_max_load_skew_pct
+        - backends
+        - encryption_profiles
+        - wireguard_vs_mtls_throughput_ratio
+        - wireguard_vs_mtls_p99_speedup
+        - cilium_config_yaml
+        - summary
+      properties:
+        request:
+          $ref: "#/components/schemas/MaglevEncryptionRequest"
+        healthy_backends_after:
+          type: integer
+        drained_pods:
+          type: array
+          items:
+            type: string
+        maglev_disrupted_flows:
+          type: integer
+        maglev_disruption_pct:
+          type: number
+        maglev_theoretical_ideal_pct:
+          type: number
+        modulo_disrupted_flows:
+          type: integer
+        modulo_disruption_pct:
+          type: number
+        disruption_reduction_factor:
+          type: number
+        maglev_max_load_skew_pct:
+          type: number
+        modulo_max_load_skew_pct:
+          type: number
+        backends:
+          type: array
+          items:
+            $ref: "#/components/schemas/MaglevBackendStats"
+        encryption_profiles:
+          type: array
+          items:
+            $ref: "#/components/schemas/EncryptionProfile"
+        wireguard_vs_mtls_throughput_ratio:
+          type: number
+        wireguard_vs_mtls_p99_speedup:
+          type: number
+        cilium_config_yaml:
+          type: string
+        summary:
           type: string

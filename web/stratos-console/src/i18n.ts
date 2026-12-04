@@ -17,7 +17,10 @@ export interface UiDictionary {
     policyTag: string;
     tetragonTitle: string;
     tetragonTag: string;
+    maglevTitle: string;
+    maglevTag: string;
   };
+  loadingModule: string;
   kpi: {
     activeP99: string;
     clusterMemSaved: string;
@@ -163,20 +166,60 @@ export interface UiDictionary {
     exportTracingYaml: string;
     exportAuditJson: string;
   };
+  maglev: {
+    kpiDisruption: string;
+    kpiSkew: string;
+    kpiWgThroughput: string;
+    kpiWgP99: string;
+    fewerResets: string;
+    vsModulo: string;
+    tableSkewSub: string;
+    vsEnvoyMtls: string;
+    fasterThanMtls: string;
+    controlsTitle: string;
+    simulateDrainBtn: string;
+    restoreHealthyBtn: string;
+    backendPodsLabel: string;
+    failedPodsLabel: string;
+    primeTableLabel: string;
+    mtuLabel: string;
+    cpuCoresLabel: string;
+    distributionChartTitle: string;
+    disruptionCompareTitle: string;
+    maglevLabel: string;
+    moduloLabel: string;
+    idealTargetLabel: string;
+    drainedLabel: string;
+    healthyLabel: string;
+    hoverPodHint: string;
+    cryptoCompareTitle: string;
+    throughputAxis: string;
+    p99Axis: string;
+    colProfile: string;
+    colCipher: string;
+    colGbpsCore: string;
+    colClusterGbps: string;
+    colP99: string;
+    colCpuTax: string;
+    colCopies: string;
+    configYamlTitle: string;
+    copyConfigYaml: string;
+    exportConfigYaml: string;
+  };
   footerLeft: string;
   footerRight: string;
 }
 
 export const DICTIONARIES: Record<Locale, UiDictionary> = {
   en: {
-    eyebrow: "STRATOS // LINUX KERNEL 6.8 EBPF, XDP & TETRAGON OBSERVABILITY LAB",
+    eyebrow: "STRATOS // LINUX KERNEL 6.8 EBPF, XDP, TETRAGON & MAGLEV L4 LAB",
     subtitle:
-      "Zero-Sidecar Sockmap Datapath, Pre-sk_buff XDP DDoS Mitigation, Static Verifier & Tetragon Runtime Syscall Guard",
+      "Zero-Sidecar Sockmap Datapath, Pre-sk_buff XDP Shield, Static Verifier, Tetragon Guard & Kernel WireGuard + Maglev L4",
     modeChipEbpf: "CILIUM EBPF SOCKMAP",
     modeChipSidecar: "ISTIO ENVOY SIDECAR",
     floodActivePrefix: "FLOOD ACTIVE",
     ingressNominal: "INGRESS NOMINAL",
-    parityBadge: "KERNEL ENGINE PARITY // v2.0",
+    parityBadge: "KERNEL ENGINE PARITY // v3.0",
     tabs: {
       pipelineTitle: "3D KERNEL XDP PIPELINE & DDOS SHIELD",
       pipelineTag: "WEBGL + XDP",
@@ -186,7 +229,10 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       policyTag: "RINGBUF + C",
       tetragonTitle: "TETRAGON RUNTIME SYSCALL GUARD",
       tetragonTag: "SIGKILL / LSM",
+      maglevTitle: "MAGLEV L4 & KERNEL WIREGUARD",
+      maglevTag: "HASH + AEAD",
     },
+    loadingModule: "LOADING KERNEL WORKBENCH CHUNK...",
     kpi: {
       activeP99: "ACTIVE DATAPATH P99 LATENCY",
       clusterMemSaved: "CLUSTER MEMORY SAVED",
@@ -332,18 +378,58 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       exportTracingYaml: "EXPORT TRACINGPOLICY.YAML",
       exportAuditJson: "EXPORT AUDIT JSON",
     },
-    footerLeft: "STRATOS EBPF MESH v2.0 // PRINCIPAL SYSTEMS ARCHITECTURE LAB (TRUONG VAN TINH / TVT987)",
-    footerRight: "PYTHON 3.12 FASTAPI + TYPESCRIPT BROWSER TWIN // THREE.JS + TETRAGON KERNEL LAB",
+    maglev: {
+      kpiDisruption: "MAGLEV FLOW DISRUPTION",
+      kpiSkew: "MAGLEV TABLE LOAD SKEW",
+      kpiWgThroughput: "KERNEL WIREGUARD THROUGHPUT",
+      kpiWgP99: "WIREGUARD VS ENVOY MTLS P99",
+      fewerResets: "fewer TCP RSTs",
+      vsModulo: "vs Naive Modulo",
+      tableSkewSub: "Uniform permutation table (< 1.2% bound)",
+      vsEnvoyMtls: "Envoy Sidecar mTLS",
+      fasterThanMtls: "faster P99",
+      controlsTitle: "MAGLEV L4 HASHING & WIREGUARD CONTROLS",
+      simulateDrainBtn: "SIMULATE BACKEND NODE DRAIN / CRASH",
+      restoreHealthyBtn: "RESTORE ALL BACKEND PODS HEALTHY",
+      backendPodsLabel: "K8S BACKEND POD POOL",
+      failedPodsLabel: "DRAINED / CRASHED PODS",
+      primeTableLabel: "MAGLEV PRIME TABLE SIZE (M)",
+      mtuLabel: "DATAPATH MTU & CRYPTO",
+      cpuCoresLabel: "CLUSTER WORKER CORES",
+      distributionChartTitle: "MAGLEV BACKEND FLOW DISTRIBUTION & DISRUPTION COMPARISON",
+      disruptionCompareTitle: "ACTIVE TCP CONNECTION DISRUPTION ON NODE DRAIN",
+      maglevLabel: "EBPF MAGLEV CONSISTENT HASH",
+      moduloLabel: "NAIVE HASH % N MODULO",
+      idealTargetLabel: "IDEAL UNIFORM SHARE",
+      drainedLabel: "DRAINED",
+      healthyLabel: "HEALTHY",
+      hoverPodHint: "HOVER ANY POD BAR TO INSPECT MAGLEV LOOKUP SLOTS VS NAIVE MODULO FLOWS",
+      cryptoCompareTitle: "CILIUM KERNEL WIREGUARD (CHACHA20-POLY1305) VS ISTIO ENVOY MTLS",
+      throughputAxis: "THROUGHPUT (GBPS / CORE)",
+      p99Axis: "P99 TAIL LATENCY (MS)",
+      colProfile: "ENCRYPTION DATAPATH",
+      colCipher: "CIPHER / MECHANISM",
+      colGbpsCore: "GBPS/CORE",
+      colClusterGbps: "AGGREGATE",
+      colP99: "P99 LAT",
+      colCpuTax: "CPU TAX",
+      colCopies: "COPIES",
+      configYamlTitle: "cilium-config ConfigMap (Maglev + WireGuard)",
+      copyConfigYaml: "COPY YAML",
+      exportConfigYaml: "EXPORT CILIUM-CONFIG.YAML",
+    },
+    footerLeft: "STRATOS EBPF MESH v3.0 // PRINCIPAL SYSTEMS ARCHITECTURE LAB (TRUONG VAN TINH / TVT987)",
+    footerRight: "PYTHON 3.12 FASTAPI + TYPESCRIPT BROWSER TWIN // THREE.JS + TETRAGON + MAGLEV L4",
   },
   vi: {
-    eyebrow: "STRATOS // PHÒNG LAB EBPF, XDP & TETRAGON LINUX KERNEL 6.8",
+    eyebrow: "STRATOS // PHÒNG LAB EBPF, XDP, TETRAGON & MAGLEV L4 KERNEL 6.8",
     subtitle:
-      "Sockmap Không Sidecar, Chặn DDoS XDP Trước sk_buff, Trình Xác Minh Bytecode & Bảo Vệ Syscall Tetragon",
+      "Sockmap Không Sidecar, Chặn DDoS XDP, Trình Xác Minh Bytecode, Tetragon Guard & WireGuard + Maglev L4",
     modeChipEbpf: "CILIUM EBPF SOCKMAP",
     modeChipSidecar: "ISTIO ENVOY SIDECAR",
     floodActivePrefix: "TẤN CÔNG ĐANG CHẠY",
     ingressNominal: "LƯU LƯỢNG ỔN ĐỊNH",
-    parityBadge: "ĐỒNG BỘ KERNEL ENGINE // v2.0",
+    parityBadge: "ĐỒNG BỘ KERNEL ENGINE // v3.0",
     tabs: {
       pipelineTitle: "ỐNG DẪN GÓI TIN 3D XDP & CHẶN DDOS",
       pipelineTag: "WEBGL + XDP",
@@ -353,7 +439,10 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       policyTag: "RINGBUF + C",
       tetragonTitle: "BẢO VỆ SYSCALL TETRAGON ZERO-TRUST",
       tetragonTag: "SIGKILL / LSM",
+      maglevTitle: "CÂN BẰNG TẢI MAGLEV L4 & WIREGUARD",
+      maglevTag: "HASH + AEAD",
     },
+    loadingModule: "ĐANG TẢI PHÂN HỆ KERNEL WORKBENCH...",
     kpi: {
       activeP99: "ĐỘ TRỄ P99 LUỒNG DỮ LIỆU",
       clusterMemSaved: "BỘ NHỚ RAM TIẾT KIỆM",
@@ -499,7 +588,47 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       exportTracingYaml: "XUẤT TRACINGPOLICY.YAML",
       exportAuditJson: "XUẤT BÁO CÁO JSON",
     },
-    footerLeft: "STRATOS EBPF MESH v2.0 // PHÒNG LAB KIẾN TRÚC HỆ THỐNG (TRƯƠNG VĂN TÌNH / TVT987)",
-    footerRight: "PYTHON 3.12 FASTAPI + BẢN SAO TRÌNH DUYỆT TYPESCRIPT // THREE.JS + TETRAGON KERNEL",
+    maglev: {
+      kpiDisruption: "TỶ LỆ GIÁN ĐOẠN LUỒNG MAGLEV",
+      kpiSkew: "ĐỘ LỆCH TẢI BẢNG MAGLEV",
+      kpiWgThroughput: "THÔNG LƯỢNG WIREGUARD KERNEL",
+      kpiWgP99: "P99 WIREGUARD SO VỚI ENVOY MTLS",
+      fewerResets: "ít ngắt TCP RST hơn",
+      vsModulo: "so với Modulo thường",
+      tableSkewSub: "Bảng hoán vị đều (giới hạn < 1.2%)",
+      vsEnvoyMtls: "Envoy Sidecar mTLS",
+      fasterThanMtls: "nhanh hơn P99",
+      controlsTitle: "ĐIỀU KHIỂN MAGLEV L4 & MÃ HÓA WIREGUARD",
+      simulateDrainBtn: "MÔ PHỎNG RÚT / SẬP NODE BACKEND",
+      restoreHealthyBtn: "KHÔI PHỤC TẤT CẢ POD BACKEND",
+      backendPodsLabel: "CỤM POD BACKEND K8S",
+      failedPodsLabel: "SỐ POD BỊ RÚT / SẬP",
+      primeTableLabel: "KÍCH THƯỚC BẢNG NGUYÊN TỐ MAGLEV (M)",
+      mtuLabel: "MTU ĐƯỜNG TRUYỀN & MÃ HÓA",
+      cpuCoresLabel: "SỐ NHÂN CPU CỤM",
+      distributionChartTitle: "PHÂN BỔ LUỒNG BACKEND MAGLEV & SO SÁNH GIÁN ĐOẠN",
+      disruptionCompareTitle: "GIÁN ĐOẠN KẾT NỐI TCP KHI RÚT NODE",
+      maglevLabel: "EBPF MAGLEV CONSISTENT HASH",
+      moduloLabel: "HASH % N MODULO THÔNG THƯỜNG",
+      idealTargetLabel: "MỤC TIÊU PHÂN BỔ ĐỀU",
+      drainedLabel: "ĐÃ RÚT",
+      healthyLabel: "HOẠT ĐỘNG",
+      hoverPodHint: "DI CHUỘT LÊN TỪNG CỘT POD ĐỂ XEM SLOT MAGLEV SO VỚI LUỒNG MODULO",
+      cryptoCompareTitle: "CILIUM KERNEL WIREGUARD (CHACHA20-POLY1305) VS ISTIO ENVOY MTLS",
+      throughputAxis: "THÔNG LƯỢNG (GBPS / NHÂN)",
+      p99Axis: "ĐỘ TRỄ ĐUÔI P99 (MS)",
+      colProfile: "CƠ CHẾ MÃ HÓA",
+      colCipher: "THUẬT TOÁN / CƠ CHẾ",
+      colGbpsCore: "GBPS/NHÂN",
+      colClusterGbps: "TỔNG CỤM",
+      colP99: "ĐỘ TRỄ P99",
+      colCpuTax: "THUẾ CPU",
+      colCopies: "SAO CHÉP",
+      configYamlTitle: "cilium-config ConfigMap (Maglev + WireGuard)",
+      copyConfigYaml: "SAO CHÉP YAML",
+      exportConfigYaml: "XUẤT CILIUM-CONFIG.YAML",
+    },
+    footerLeft: "STRATOS EBPF MESH v3.0 // PHÒNG LAB KIẾN TRÚC HỆ THỐNG (TRƯƠNG VĂN TÌNH / TVT987)",
+    footerRight: "PYTHON 3.12 FASTAPI + BẢN SAO TYPESCRIPT // THREE.JS + TETRAGON + MAGLEV L4",
   },
 };

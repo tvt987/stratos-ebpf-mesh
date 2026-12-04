@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import type { AttackVector, MeshMode, XdpDdosResponse } from "../engines/ebpfEngine";
+import type { AttackVector, MeshMode, XdpDdosResponse } from "../engines/datapathEngine";
 import type { UiDictionary } from "../i18n";
 
 export type CameraPreset = "pipeline" | "xdp_edge" | "top";

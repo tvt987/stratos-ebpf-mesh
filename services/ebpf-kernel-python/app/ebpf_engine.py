@@ -2181,3 +2181,308 @@ def run_tetragon_audit_suite(policy: TetragonPolicyConfig) -> TetragonAuditSuite
         results=summaries,
         tracing_policy_yaml=generate_tetragon_tracing_policy_yaml(policy),
     )
+
+
+# ---------------------------------------------------------------------------
+# 6. Cilium Kernel WireGuard Encryption & eBPF Maglev L4 Consistent Hashing (v3.0)
+# ---------------------------------------------------------------------------
+
+MaglevTableSize = Literal[251, 509, 1021, 2039, 4093]
+EncryptionMode = Literal["cilium_wireguard", "istio_mtls", "plaintext"]
+
+
+class MaglevEncryptionRequest(BaseModel):
+    backend_pods: int = Field(default=12, ge=4, le=16)
+    failed_backend_count: int = Field(default=1, ge=0, le=4)
+    table_size: MaglevTableSize = Field(default=1021)
+    active_flows: int = Field(default=10000, ge=1000, le=50000)
+    cpu_cores: int = Field(default=16, ge=4, le=64)
+    mtu_bytes: Literal[1500, 9000] = Field(default=1500)
+    encryption_mode: EncryptionMode = Field(default="cilium_wireguard")
+
+    @model_validator(mode="after")
+    def clamp_failed_backends(self) -> "MaglevEncryptionRequest":
+        max_failed = max(0, self.backend_pods - 2)
+        if self.failed_backend_count > max_failed:
+            self.failed_backend_count = max_failed
+        return self
+
+
+class MaglevBackendStats(BaseModel):
+    pod_id: str
+    status: Literal["HEALTHY", "DRAINED"]
+    maglev_slots_before: int
+    maglev_slots_after: int
+    maglev_flows_before: int
+    maglev_flows_after: int
+    maglev_share_after_pct: float
+    modulo_flows_after: int
+    modulo_share_after_pct: float
+
+
+class EncryptionProfile(BaseModel):
+    mode: EncryptionMode
+    label: str
+    cipher_suite: str
+    execution_domain: Literal["kernel_wireguard", "userspace_envoy_mtls", "kernel_plaintext"]
+    throughput_gbps_per_core: float
+    cluster_aggregate_gbps: float
+    p50_latency_ms: float
+    p99_latency_ms: float
+    cpu_crypto_overhead_pct: float
+    userspace_buffer_copies: int
+    handshake_mechanism: str
+
+
+class MaglevEncryptionResponse(BaseModel):
+    request: MaglevEncryptionRequest
+    healthy_backends_after: int
+    drained_pods: list[str]
+    maglev_disrupted_flows: int
+    maglev_disruption_pct: float
+    maglev_theoretical_ideal_pct: float
+    modulo_disrupted_flows: int
+    modulo_disruption_pct: float
+    disruption_reduction_factor: float
+    maglev_max_load_skew_pct: float
+    modulo_max_load_skew_pct: float
+    backends: list[MaglevBackendStats]
+    encryption_profiles: list[EncryptionProfile]
+    wireguard_vs_mtls_throughput_ratio: float
+    wireguard_vs_mtls_p99_speedup: float
+    cilium_config_yaml: str
+    summary: str
+
+
+def _fnv1a_32_avalanche(text: str, seed: int) -> int:
+    h = (2166136261 ^ seed) & 0xFFFFFFFF
+    for b in text.encode("utf-8"):
+        h ^= b
+        h = (h * 16777619) & 0xFFFFFFFF
+    h ^= h >> 16
+    h = (h * 0x85EBCA6B) & 0xFFFFFFFF
+    h ^= h >> 13
+    h = (h * 0xC2B2AE35) & 0xFFFFFFFF
+    h ^= h >> 16
+    return h & 0xFFFFFFFF
+
+
+def build_maglev_lookup_table(backends: list[str], table_size: int) -> list[int]:
+    """Exact Google Maglev Consistent Hashing permutation table (NSDI 2016 Algorithm 1)."""
+    n_backends = len(backends)
+    if n_backends == 0:
+        return []
+
+    offsets = [_fnv1a_32_avalanche(b, 0x9E3779B9) % table_size for b in backends]
+    skips = [(_fnv1a_32_avalanche(b, 0x85EBCA6B) % (table_size - 1)) + 1 for b in backends]
+
+    entry = [-1] * table_size
+    next_idx = [0] * n_backends
+    filled = 0
+
+    while filled < table_size:
+        for i in range(n_backends):
+            c = (offsets[i] + next_idx[i] * skips[i]) % table_size
+            while entry[c] >= 0:
+                next_idx[i] += 1
+                c = (offsets[i] + next_idx[i] * skips[i]) % table_size
+            entry[c] = i
+            next_idx[i] += 1
+            filled += 1
+            if filled == table_size:
+                break
+    return entry
+
+
+def generate_cilium_maglev_config_yaml(req: MaglevEncryptionRequest) -> str:
+    wg_enabled = "true" if req.encryption_mode == "cilium_wireguard" else "false"
+    return (
+        f"apiVersion: v1\n"
+        f"kind: ConfigMap\n"
+        f"metadata:\n"
+        f"  name: cilium-config\n"
+        f"  namespace: kube-system\n"
+        f"data:\n"
+        f'  kube-proxy-replacement: "true"\n'
+        f'  bpf-lb-algorithm: "maglev"\n'
+        f'  bpf-lb-maglev-table-size: "{req.table_size}"\n'
+        f'  bpf-lb-maglev-hash-seed: "stratos-ebpf-v3-prime-{req.table_size}"\n'
+        f'  bpf-lb-sock: "true"\n'
+        f'  enable-wireguard: "{wg_enabled}"\n'
+        f'  wireguard-persistent-keepalive: "25s"\n'
+        f'  enable-node-encryption: "{wg_enabled}"\n'
+        f'  mtu: "{req.mtu_bytes}"\n'
+        f'  enable-bandwidth-manager: "true"\n'
+        f'  enable-bbr: "true"'
+    )
+
+
+def simulate_maglev_and_encryption(req: MaglevEncryptionRequest) -> MaglevEncryptionResponse:
+    all_pods = [f"k8s-backend-{i:02d}" for i in range(req.backend_pods)]
+    drained_set = set(all_pods[req.backend_pods - req.failed_backend_count :]) if req.failed_backend_count > 0 else set()
+    healthy_after = [p for p in all_pods if p not in drained_set]
+
+    table_before = build_maglev_lookup_table(all_pods, req.table_size)
+    table_after = build_maglev_lookup_table(healthy_after, req.table_size)
+
+    slots_before: dict[str, int] = {p: 0 for p in all_pods}
+    for b_idx in table_before:
+        slots_before[all_pods[b_idx]] += 1
+
+    slots_after: dict[str, int] = {p: 0 for p in all_pods}
+    for b_idx in table_after:
+        slots_after[healthy_after[b_idx]] += 1
+
+    maglev_flows_before: dict[str, int] = {p: 0 for p in all_pods}
+    maglev_flows_after: dict[str, int] = {p: 0 for p in all_pods}
+    modulo_flows_after: dict[str, int] = {p: 0 for p in all_pods}
+
+    maglev_disrupted = 0
+    modulo_disrupted = 0
+    n_before = len(all_pods)
+    n_after = len(healthy_after)
+
+    for k in range(req.active_flows):
+        fh = _fnv1a_32_avalanche(f"tcp-5tuple-{k}", 0x243F6A88)
+        m_before = all_pods[table_before[fh % req.table_size]]
+        m_after = healthy_after[table_after[fh % req.table_size]]
+        maglev_flows_before[m_before] += 1
+        maglev_flows_after[m_after] += 1
+        if m_before != m_after:
+            maglev_disrupted += 1
+
+        mod_before = all_pods[fh % n_before]
+        mod_after = healthy_after[fh % n_after]
+        modulo_flows_after[mod_after] += 1
+        if mod_before != mod_after:
+            modulo_disrupted += 1
+
+    maglev_disruption_pct = (maglev_disrupted / req.active_flows) * 100.0
+    modulo_disruption_pct = (modulo_disrupted / req.active_flows) * 100.0
+    ideal_disruption_pct = (req.failed_backend_count / n_before) * 100.0
+    reduction_factor = (
+        modulo_disruption_pct / max(maglev_disruption_pct, 0.01)
+        if req.failed_backend_count > 0
+        else 1.0
+    )
+
+    # Load skew across healthy backends after drain (measured on Maglev lookup table slots & modulo flows)
+    ideal_slot_share = 100.0 / n_after
+    maglev_slot_skews = [
+        abs(((slots_after[p] / req.table_size) * 100.0) - ideal_slot_share) for p in healthy_after
+    ]
+    modulo_flow_skews = [
+        abs(((modulo_flows_after[p] / req.active_flows) * 100.0) - ideal_slot_share) for p in healthy_after
+    ]
+    maglev_max_skew = max(maglev_slot_skews) if maglev_slot_skews else 0.0
+    modulo_max_skew = max(modulo_flow_skews) if modulo_flow_skews else 0.0
+
+    backend_stats: list[MaglevBackendStats] = []
+    for pod in all_pods:
+        status: Literal["HEALTHY", "DRAINED"] = "DRAINED" if pod in drained_set else "HEALTHY"
+        backend_stats.append(
+            MaglevBackendStats(
+                pod_id=pod,
+                status=status,
+                maglev_slots_before=slots_before[pod],
+                maglev_slots_after=slots_after[pod],
+                maglev_flows_before=maglev_flows_before[pod],
+                maglev_flows_after=maglev_flows_after[pod],
+                maglev_share_after_pct=_r((maglev_flows_after[pod] / req.active_flows) * 100.0, 2),
+                modulo_flows_after=modulo_flows_after[pod],
+                modulo_share_after_pct=_r((modulo_flows_after[pod] / req.active_flows) * 100.0, 2),
+            )
+        )
+
+    # Cilium Kernel WireGuard vs Istio Envoy Sidecar mTLS vs Plaintext crypto physics
+    is_jumbo = req.mtu_bytes == 9000
+    wg_gbps_core = 17.4 if is_jumbo else 10.8
+    mtls_gbps_core = 4.9 if is_jumbo else 3.1
+    plain_gbps_core = 22.8 if is_jumbo else 14.2
+
+    wg_p50 = 0.14 if is_jumbo else 0.16
+    wg_p99 = 0.19 if is_jumbo else 0.21
+    mtls_p50 = 1.62 if is_jumbo else 1.88
+    mtls_p99 = 2.28 if is_jumbo else 2.64
+    plain_p50 = 0.11 if is_jumbo else 0.12
+    plain_p99 = 0.14 if is_jumbo else 0.15
+
+    profiles = [
+        EncryptionProfile(
+            mode="cilium_wireguard",
+            label="Cilium Kernel WireGuard (cilium_wg0)",
+            cipher_suite="ChaCha20-Poly1305 (In-Kernel SIMD AEAD)",
+            execution_domain="kernel_wireguard",
+            throughput_gbps_per_core=wg_gbps_core,
+            cluster_aggregate_gbps=_r(wg_gbps_core * req.cpu_cores, 1),
+            p50_latency_ms=wg_p50,
+            p99_latency_ms=wg_p99,
+            cpu_crypto_overhead_pct=7.8 if is_jumbo else 11.5,
+            userspace_buffer_copies=0,
+            handshake_mechanism="Noise_IKpsk2 (Kernel Node-to-Node Tunnel)",
+        ),
+        EncryptionProfile(
+            mode="istio_mtls",
+            label="Istio Envoy Sidecar mTLS (BoringSSL)",
+            cipher_suite="TLS 1.3 AES-256-GCM (Userspace Double-Proxy)",
+            execution_domain="userspace_envoy_mtls",
+            throughput_gbps_per_core=mtls_gbps_core,
+            cluster_aggregate_gbps=_r(mtls_gbps_core * req.cpu_cores, 1),
+            p50_latency_ms=mtls_p50,
+            p99_latency_ms=mtls_p99,
+            cpu_crypto_overhead_pct=34.5 if is_jumbo else 44.0,
+            userspace_buffer_copies=6,
+            handshake_mechanism="SPIFFE X.509 mTLS (Per-Pod Envoy Termination)",
+        ),
+        EncryptionProfile(
+            mode="plaintext",
+            label="Unencrypted eBPF Sockmap Baseline",
+            cipher_suite="NONE (Plaintext Kernel Fastpath)",
+            execution_domain="kernel_plaintext",
+            throughput_gbps_per_core=plain_gbps_core,
+            cluster_aggregate_gbps=_r(plain_gbps_core * req.cpu_cores, 1),
+            p50_latency_ms=plain_p50,
+            p99_latency_ms=plain_p99,
+            cpu_crypto_overhead_pct=0.0,
+            userspace_buffer_copies=0,
+            handshake_mechanism="Cilium Identity Labels Only",
+        ),
+    ]
+
+    wg_vs_mtls_tput = _r(wg_gbps_core / mtls_gbps_core, 2)
+    wg_vs_mtls_p99 = _r(mtls_p99 / wg_p99, 2)
+    config_yaml = generate_cilium_maglev_config_yaml(req)
+
+    if req.failed_backend_count > 0:
+        summary = (
+            f"MAGLEV L4 ({req.backend_pods}->{n_after} pods, M={req.table_size}): "
+            f"{maglev_disruption_pct:.2f}% flows remapped ({maglev_max_skew:.2f}% table skew) vs "
+            f"{modulo_disruption_pct:.2f}% naive hash%N connection resets ({reduction_factor:.1f}x fewer RSTs). "
+            f"Kernel WireGuard delivers {wg_gbps_core:.1f} Gbps/core ({wg_vs_mtls_tput:.2f}x Envoy mTLS) at {wg_p99:.2f} ms P99."
+        )
+    else:
+        summary = (
+            f"MAGLEV L4 STEADY STATE ({req.backend_pods} healthy pods, M={req.table_size}): "
+            f"0.00% disruption, {maglev_max_skew:.2f}% lookup-table load skew. "
+            f"Kernel WireGuard sustains {wg_gbps_core:.1f} Gbps/core ({wg_vs_mtls_tput:.2f}x Envoy mTLS) at {wg_p99:.2f} ms P99."
+        )
+
+    return MaglevEncryptionResponse(
+        request=req,
+        healthy_backends_after=n_after,
+        drained_pods=sorted(drained_set),
+        maglev_disrupted_flows=maglev_disrupted,
+        maglev_disruption_pct=_r(maglev_disruption_pct, 2),
+        maglev_theoretical_ideal_pct=_r(ideal_disruption_pct, 2),
+        modulo_disrupted_flows=modulo_disrupted,
+        modulo_disruption_pct=_r(modulo_disruption_pct, 2),
+        disruption_reduction_factor=_r(reduction_factor, 2),
+        maglev_max_load_skew_pct=_r(maglev_max_skew, 2),
+        modulo_max_load_skew_pct=_r(modulo_max_skew, 2),
+        backends=backend_stats,
+        encryption_profiles=profiles,
+        wireguard_vs_mtls_throughput_ratio=wg_vs_mtls_tput,
+        wireguard_vs_mtls_p99_speedup=wg_vs_mtls_p99,
+        cilium_config_yaml=config_yaml,
+        summary=summary,
+    )

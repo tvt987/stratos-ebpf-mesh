@@ -1,20 +1,31 @@
 import { describe, expect, it } from "vitest";
+import indexHtml from "../../index.html?raw";
+import appSrc from "../App.tsx?raw";
 import {
   EBPF_PROGRAM_PRESETS,
   MAX_BPF_STACK_BYTES,
   TETRAGON_ATTACK_PRESETS,
+  buildMaglevLookupTable,
   compareServiceMesh,
   evaluateTetragonSyscall,
+  generateCiliumMaglevConfigYaml,
   generateCiliumPolicyYaml,
   generateFlamegraph,
   generateTetragonTracingPolicyYaml,
   generateXdpProgramSource,
   isIpv4InCidrs,
   runTetragonAuditSuite,
+  simulateMaglevAndEncryption,
   simulateXdpDdos,
   verifyEbpfProgram,
 } from "./ebpfEngine";
 import { DICTIONARIES } from "../i18n";
+
+const ALL_SOURCE_MODULES = import.meta.glob<string>("../**/*.{ts,tsx}", {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
 
 describe("Service Mesh Datapath Physics (Cilium eBPF Sockmap vs Istio Sidecar)", () => {
   it("calibrates default baseline to ~0.18ms eBPF vs ~2.41ms Istio Sidecar", () => {
@@ -443,5 +454,166 @@ describe("Tetragon Runtime Syscall Guard & Zero-Trust K8s Audit (v2.0)", () => {
       expect(val.trim().length).toBeGreaterThan(0);
       expect(emojiRe.test(val)).toBe(false);
     }
+  });
+});
+
+describe("Cilium Kernel WireGuard & eBPF Maglev L4 Consistent Hashing (v3.0)", () => {
+  it("matches Python backend bit-for-bit on 12-pod single-drain Maglev golden vectors", () => {
+    const res = simulateMaglevAndEncryption({
+      backend_pods: 12,
+      failed_backend_count: 1,
+      table_size: 1021,
+      active_flows: 10000,
+    });
+    expect(res.maglev_disrupted_flows).toBe(1161);
+    expect(res.maglev_disruption_pct).toBe(11.61);
+    expect(res.modulo_disrupted_flows).toBe(9147);
+    expect(res.modulo_disruption_pct).toBe(91.47);
+    expect(res.maglev_max_load_skew_pct).toBe(0.08);
+    expect(res.disruption_reduction_factor).toBe(7.88);
+    expect(res.backends[0].maglev_slots_after).toBe(93);
+    expect(res.backends[0].maglev_flows_after).toBe(909);
+  });
+
+  it("matches Python backend bit-for-bit on 16-pod single-drain Maglev (M=2039) golden vectors", () => {
+    const res = simulateMaglevAndEncryption({
+      backend_pods: 16,
+      failed_backend_count: 1,
+      table_size: 2039,
+      active_flows: 10000,
+    });
+    expect(res.maglev_disrupted_flows).toBe(814);
+    expect(res.maglev_disruption_pct).toBe(8.14);
+    expect(res.modulo_disrupted_flows).toBe(9422);
+    expect(res.modulo_disruption_pct).toBe(94.22);
+    expect(res.maglev_max_load_skew_pct).toBe(0.05);
+    expect(res.disruption_reduction_factor).toBe(11.57);
+    expect(res.backends[0].maglev_slots_after).toBe(136);
+    expect(res.backends[0].maglev_flows_after).toBe(665);
+  });
+
+  it("produces deterministic Maglev lookup tables with max slot delta <= 1", () => {
+    const pods = Array.from({ length: 12 }, (_, i) => `k8s-backend-${String(i).padStart(2, "0")}`);
+    const t1 = buildMaglevLookupTable(pods, 1021);
+    const t2 = buildMaglevLookupTable(pods, 1021);
+    expect(t1).toEqual(t2);
+    expect(t1).toHaveLength(1021);
+    const counts = pods.map((_, idx) => t1.filter((x) => x === idx).length);
+    expect(Math.max(...counts) - Math.min(...counts)).toBeLessThanOrEqual(1);
+  });
+
+  it("keeps single-node failure disruption < 20% while naive modulo exceeds 60% across 8..16 pods", () => {
+    for (const n of [8, 12, 16]) {
+      const res = simulateMaglevAndEncryption({ backend_pods: n, failed_backend_count: 1, table_size: 1021 });
+      expect(res.maglev_disruption_pct).toBeLessThan(20.0);
+      expect(res.modulo_disruption_pct).toBeGreaterThan(60.0);
+      expect(res.maglev_max_load_skew_pct).toBeLessThan(1.2);
+    }
+  });
+
+  it("guarantees Maglev outperforms naive modulo even on 4-pod clusters", () => {
+    const res = simulateMaglevAndEncryption({ backend_pods: 4, failed_backend_count: 1, table_size: 1021 });
+    expect(res.healthy_backends_after).toBe(3);
+    expect(res.maglev_disruption_pct).toBeLessThan(32.0);
+    expect(res.modulo_disruption_pct).toBeGreaterThan(70.0);
+  });
+
+  it("reports zero flow disruption when zero backend pods are drained", () => {
+    const res = simulateMaglevAndEncryption({ backend_pods: 12, failed_backend_count: 0, table_size: 1021 });
+    expect(res.maglev_disrupted_flows).toBe(0);
+    expect(res.modulo_disrupted_flows).toBe(0);
+    expect(res.maglev_disruption_pct).toBe(0.0);
+    expect(res.drained_pods).toEqual([]);
+  });
+
+  it("contains multi-pod drain disruption (< 24%) vs naive modulo (> 75%)", () => {
+    const res = simulateMaglevAndEncryption({ backend_pods: 12, failed_backend_count: 2, table_size: 1021 });
+    expect(res.healthy_backends_after).toBe(10);
+    expect(res.maglev_disruption_pct).toBeLessThan(24.0);
+    expect(res.modulo_disruption_pct).toBeGreaterThan(75.0);
+  });
+
+  it("supports all 5 Cilium Maglev prime lookup table sizes with < 1.2% skew", () => {
+    for (const m of [251, 509, 1021, 2039, 4093] as const) {
+      const res = simulateMaglevAndEncryption({ backend_pods: 10, failed_backend_count: 1, table_size: m });
+      const totalSlots = res.backends.reduce((acc, b) => acc + b.maglev_slots_after, 0);
+      expect(totalSlots).toBe(m);
+      expect(res.maglev_max_load_skew_pct).toBeLessThan(1.2);
+    }
+  });
+
+  it("clamps failed_backend_count to preserve at least 2 healthy backends", () => {
+    const res = simulateMaglevAndEncryption({ backend_pods: 4, failed_backend_count: 4 });
+    expect(res.request.failed_backend_count).toBe(2);
+    expect(res.healthy_backends_after).toBe(2);
+  });
+
+  it("proves Cilium Kernel WireGuard beats Istio Envoy mTLS by >3x Gbps/core and >10x P99", () => {
+    const res = simulateMaglevAndEncryption({ mtu_bytes: 1500, cpu_cores: 16 });
+    const wg = res.encryption_profiles.find((p) => p.mode === "cilium_wireguard")!;
+    const mtls = res.encryption_profiles.find((p) => p.mode === "istio_mtls")!;
+    expect(wg.throughput_gbps_per_core).toBeGreaterThan(10.0);
+    expect(mtls.throughput_gbps_per_core).toBeLessThan(4.0);
+    expect(res.wireguard_vs_mtls_throughput_ratio).toBeGreaterThan(3.0);
+    expect(res.wireguard_vs_mtls_p99_speedup).toBeGreaterThan(10.0);
+    expect(wg.userspace_buffer_copies).toBe(0);
+    expect(mtls.userspace_buffer_copies).toBe(6);
+  });
+
+  it("scales WireGuard throughput higher with 9000B Jumbo MTU frames", () => {
+    const std = simulateMaglevAndEncryption({ mtu_bytes: 1500 });
+    const jumbo = simulateMaglevAndEncryption({ mtu_bytes: 9000 });
+    const stdWg = std.encryption_profiles.find((p) => p.mode === "cilium_wireguard")!;
+    const jmbWg = jumbo.encryption_profiles.find((p) => p.mode === "cilium_wireguard")!;
+    expect(jmbWg.throughput_gbps_per_core).toBeGreaterThan(stdWg.throughput_gbps_per_core * 1.5);
+    expect(jmbWg.p99_latency_ms).toBeLessThan(stdWg.p99_latency_ms);
+  });
+
+  it("generates production Cilium ConfigMap YAML for Maglev + WireGuard", () => {
+    const yaml = generateCiliumMaglevConfigYaml({
+      table_size: 2039,
+      mtu_bytes: 9000,
+      encryption_mode: "cilium_wireguard",
+    });
+    expect(yaml).toContain('bpf-lb-algorithm: "maglev"');
+    expect(yaml).toContain('bpf-lb-maglev-table-size: "2039"');
+    expect(yaml).toContain('enable-wireguard: "true"');
+    expect(yaml).toContain('mtu: "9000"');
+  });
+
+  it("enforces Strict OWASP Content-Security-Policy in index.html without unsafe-eval", () => {
+    expect(indexHtml).toContain('http-equiv="Content-Security-Policy"');
+    expect(indexHtml).toContain("script-src 'self'");
+    expect(indexHtml).toContain("object-src 'none'");
+    expect(indexHtml).toContain("base-uri 'self'");
+    expect(indexHtml).not.toContain("unsafe-eval");
+  });
+
+  it("guarantees zero SAST sinks and zero emojis across frontend TypeScript sources", () => {
+    const entries = Object.entries(ALL_SOURCE_MODULES).filter(([file]) => !file.endsWith(".test.ts"));
+    expect(entries.length).toBeGreaterThanOrEqual(8);
+    const forbidden = [
+      /dangerouslySetInnerHTML/,
+      /\.innerHTML\b/,
+      /\.outerHTML\b/,
+      /\beval\s*\(/,
+      /\bnew\s+Function\s*\(/,
+      /\p{Extended_Pictographic}/u,
+    ];
+    for (const [file, text] of entries) {
+      for (const rx of forbidden) {
+        expect(rx.test(text), `Forbidden pattern ${rx} found in ${file}`).toBe(false);
+      }
+    }
+  });
+
+  it("uses React.lazy + Suspense code-splitting for heavy workbench panels in App.tsx", () => {
+    expect(appSrc).toContain("lazy(");
+    expect(appSrc).toContain("<Suspense");
+    expect(appSrc).toContain('import("./components/KernelPipeline3D")');
+    expect(appSrc).toContain('import("./components/VerifierLab")');
+    expect(appSrc).toContain('import("./components/PolicyAndExportPanel")');
+    expect(appSrc).toContain('import("./components/TetragonGuardLab")');
+    expect(appSrc).toContain('import("./components/MaglevWireGuardLab")');
   });
 });

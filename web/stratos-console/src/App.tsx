@@ -1,18 +1,30 @@
-import React, { useMemo, useState } from "react";
+import React, { Suspense, lazy, useMemo, useState } from "react";
 import {
   type AttackVector,
   type MeshMode,
   compareServiceMesh,
   simulateXdpDdos,
-} from "./engines/ebpfEngine";
+} from "./engines/datapathEngine";
 import { DICTIONARIES, type Locale } from "./i18n";
-import { KernelPipeline3D } from "./components/KernelPipeline3D";
 import { LatencyWaterfallChart } from "./components/LatencyWaterfallChart";
-import { VerifierLab } from "./components/VerifierLab";
-import { PolicyAndExportPanel } from "./components/PolicyAndExportPanel";
-import { TetragonGuardLab } from "./components/TetragonGuardLab";
 
-type WorkbenchTab = "pipeline" | "verifier" | "policy" | "tetragon";
+const KernelPipeline3D = lazy(() =>
+  import("./components/KernelPipeline3D").then((m) => ({ default: m.KernelPipeline3D })),
+);
+const VerifierLab = lazy(() =>
+  import("./components/VerifierLab").then((m) => ({ default: m.VerifierLab })),
+);
+const PolicyAndExportPanel = lazy(() =>
+  import("./components/PolicyAndExportPanel").then((m) => ({ default: m.PolicyAndExportPanel })),
+);
+const TetragonGuardLab = lazy(() =>
+  import("./components/TetragonGuardLab").then((m) => ({ default: m.TetragonGuardLab })),
+);
+const MaglevWireGuardLab = lazy(() =>
+  import("./components/MaglevWireGuardLab").then((m) => ({ default: m.MaglevWireGuardLab })),
+);
+
+type WorkbenchTab = "pipeline" | "verifier" | "policy" | "tetragon" | "maglev";
 
 function loadInitialLocale(): Locale {
   try {
@@ -23,6 +35,20 @@ function loadInitialLocale(): Locale {
   }
   return "en";
 }
+
+const KernelSkeleton: React.FC<{ label: string; minHeight?: number }> = ({ label, minHeight = 495 }) => (
+  <div className="kernel-skeleton" style={{ minHeight }} role="status" aria-live="polite">
+    <span className="status-chip cyan">
+      <span className="pulse-dot" />
+      {label}
+    </span>
+    <div className="kernel-skeleton-bars">
+      <div className="kernel-skeleton-bar" style={{ width: "100%" }} />
+      <div className="kernel-skeleton-bar" style={{ width: "78%" }} />
+      <div className="kernel-skeleton-bar" style={{ width: "62%" }} />
+    </div>
+  </div>
+);
 
 export const App: React.FC = () => {
   const [locale, setLocale] = useState<Locale>(loadInitialLocale);
@@ -127,7 +153,7 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* 4 Workbench Tabs */}
+      {/* 5 Lazy-Split Workbench Tabs */}
       <nav className="tab-bar" aria-label="Workbench Modules">
         <button
           type="button"
@@ -175,6 +201,18 @@ export const App: React.FC = () => {
             <span className="tab-tag">{t.tabs.tetragonTag}</span>
           </span>
           <span className="tab-label">{t.tabs.tetragonTitle}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`tab-btn ${activeTab === "maglev" ? "active" : ""}`}
+          onClick={() => setActiveTab("maglev")}
+        >
+          <span className="tab-top-row">
+            <span className="tab-index">05 // MAGLEV L4</span>
+            <span className="tab-tag">{t.tabs.maglevTag}</span>
+          </span>
+          <span className="tab-label">{t.tabs.maglevTitle}</span>
         </button>
       </nav>
 
@@ -385,15 +423,17 @@ export const App: React.FC = () => {
               </div>
             </aside>
 
-            <KernelPipeline3D
-              mode={mode}
-              attackPpsMillions={attackPps}
-              floodActive={floodActive}
-              attackVector={attackVector}
-              xdpResult={xdpData}
-              p99Ms={activeDatapath.p99_latency_ms}
-              t={t}
-            />
+            <Suspense fallback={<KernelSkeleton label={t.loadingModule} minHeight={530} />}>
+              <KernelPipeline3D
+                mode={mode}
+                attackPpsMillions={attackPps}
+                floodActive={floodActive}
+                attackVector={attackVector}
+                xdpResult={xdpData}
+                p99Ms={activeDatapath.p99_latency_ms}
+                t={t}
+              />
+            </Suspense>
           </section>
 
           {/* Analytical Row: Waterfall/Scaling Chart + 4-Layer XDP vs iptables Collapse Table */}
@@ -478,18 +518,34 @@ export const App: React.FC = () => {
         </>
       )}
 
-      {activeTab === "verifier" && <VerifierLab t={t} />}
-
-      {activeTab === "policy" && (
-        <PolicyAndExportPanel
-          mode={mode}
-          onModeChange={setMode}
-          attackPpsMillions={floodActive ? attackPps : 0.0}
-          t={t}
-        />
+      {activeTab === "verifier" && (
+        <Suspense fallback={<KernelSkeleton label={t.loadingModule} />}>
+          <VerifierLab t={t} />
+        </Suspense>
       )}
 
-      {activeTab === "tetragon" && <TetragonGuardLab t={t} />}
+      {activeTab === "policy" && (
+        <Suspense fallback={<KernelSkeleton label={t.loadingModule} />}>
+          <PolicyAndExportPanel
+            mode={mode}
+            onModeChange={setMode}
+            attackPpsMillions={floodActive ? attackPps : 0.0}
+            t={t}
+          />
+        </Suspense>
+      )}
+
+      {activeTab === "tetragon" && (
+        <Suspense fallback={<KernelSkeleton label={t.loadingModule} />}>
+          <TetragonGuardLab t={t} />
+        </Suspense>
+      )}
+
+      {activeTab === "maglev" && (
+        <Suspense fallback={<KernelSkeleton label={t.loadingModule} />}>
+          <MaglevWireGuardLab t={t} />
+        </Suspense>
+      )}
 
       <footer className="footer-bar">
         <span>{t.footerLeft}</span>

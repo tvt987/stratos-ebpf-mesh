@@ -17,17 +17,21 @@ from app.ebpf_engine import (
     EBPF_PROGRAM_PRESETS,
     TETRAGON_ATTACK_PRESETS,
     FlamegraphRequest,
+    MaglevEncryptionRequest,
     MeshCompareRequest,
     TetragonEvalRequest,
     TetragonPolicyConfig,
     TetragonSyscallEvent,
     VerifierCheckRequest,
     XdpDdosRequest,
+    build_maglev_lookup_table,
     compare_service_mesh,
     evaluate_tetragon_syscall,
+    generate_cilium_maglev_config_yaml,
     generate_flamegraph,
     generate_tetragon_tracing_policy_yaml,
     run_tetragon_audit_suite,
+    simulate_maglev_and_encryption,
     simulate_xdp_ddos,
     verify_ebpf_program,
 )
@@ -571,3 +575,168 @@ int xdp_bounded_unroll(struct xdp_md *ctx) {
     res = verify_ebpf_program(VerifierCheckRequest(program_name="unroll.bpf.c", source_code=src))
     assert res.verdict == "PASS"
     assert res.stack_bytes_used <= 512
+
+
+# ---------------------------------------------------------------------------
+# 7. Cilium Kernel WireGuard & eBPF Maglev L4 Consistent Hashing Tests (v3.0)
+# ---------------------------------------------------------------------------
+
+
+def test_maglev_table_is_deterministic_and_uniform_across_backends() -> None:
+    backends = [f"k8s-backend-{i:02d}" for i in range(12)]
+    t1 = build_maglev_lookup_table(backends, 1021)
+    t2 = build_maglev_lookup_table(backends, 1021)
+    assert t1 == t2
+    assert len(t1) == 1021
+    counts = [t1.count(i) for i in range(12)]
+    # Maglev guarantees max(count) - min(count) <= 1 for any N
+    assert max(counts) - min(counts) <= 1
+
+
+def test_maglev_single_backend_crash_disrupts_under_20_pct_while_modulo_exceeds_60_pct() -> None:
+    for n_pods in (8, 12, 16):
+        res = simulate_maglev_and_encryption(
+            MaglevEncryptionRequest(backend_pods=n_pods, failed_backend_count=1, table_size=1021)
+        )
+        assert res.healthy_backends_after == n_pods - 1
+        assert len(res.drained_pods) == 1
+        assert res.maglev_disruption_pct < 20.0
+        assert res.modulo_disruption_pct > 60.0
+        assert res.disruption_reduction_factor > 4.0
+        assert res.maglev_max_load_skew_pct < 1.2
+
+
+def test_maglev_4_backends_single_drain_beats_naive_modulo() -> None:
+    res = simulate_maglev_and_encryption(
+        MaglevEncryptionRequest(backend_pods=4, failed_backend_count=1, table_size=1021)
+    )
+    assert res.healthy_backends_after == 3
+    assert res.maglev_disruption_pct < 32.0
+    assert res.modulo_disruption_pct > 70.0
+    assert res.maglev_disruption_pct < res.modulo_disruption_pct
+
+
+def test_maglev_16_backends_single_drain_disrupts_under_10_pct_and_skew_under_1_2_pct() -> None:
+    res = simulate_maglev_and_encryption(
+        MaglevEncryptionRequest(backend_pods=16, failed_backend_count=1, table_size=2039)
+    )
+    assert res.maglev_disruption_pct < 10.0
+    assert res.modulo_disruption_pct > 85.0
+    assert res.maglev_max_load_skew_pct < 1.2
+    assert res.disruption_reduction_factor > 9.0
+
+
+def test_maglev_zero_failed_backends_has_zero_disruption() -> None:
+    res = simulate_maglev_and_encryption(
+        MaglevEncryptionRequest(backend_pods=12, failed_backend_count=0, table_size=1021)
+    )
+    assert res.maglev_disrupted_flows == 0
+    assert res.modulo_disrupted_flows == 0
+    assert res.maglev_disruption_pct == 0.0
+    assert res.modulo_disruption_pct == 0.0
+    assert len(res.drained_pods) == 0
+
+
+def test_maglev_two_backend_crash_remains_bounded_vs_modulo() -> None:
+    res = simulate_maglev_and_encryption(
+        MaglevEncryptionRequest(backend_pods=12, failed_backend_count=2, table_size=1021)
+    )
+    assert res.healthy_backends_after == 10
+    assert res.maglev_disruption_pct < 24.0
+    assert res.modulo_disruption_pct > 75.0
+
+
+def test_maglev_supports_all_cilium_prime_table_sizes() -> None:
+    for m in (251, 509, 1021, 2039, 4093):
+        res = simulate_maglev_and_encryption(
+            MaglevEncryptionRequest(backend_pods=10, failed_backend_count=1, table_size=m)
+        )
+        assert res.request.table_size == m
+        assert sum(b.maglev_slots_after for b in res.backends) == m
+        assert res.maglev_max_load_skew_pct < 1.2
+
+
+def test_maglev_failed_backends_clamped_below_total_backends() -> None:
+    req = MaglevEncryptionRequest(backend_pods=4, failed_backend_count=4)
+    assert req.failed_backend_count == 2
+
+
+def test_wireguard_outperforms_istio_mtls_throughput_per_core_by_over_3x() -> None:
+    res = simulate_maglev_and_encryption(MaglevEncryptionRequest(mtu_bytes=1500, cpu_cores=16))
+    by_mode = {p.mode: p for p in res.encryption_profiles}
+    wg = by_mode["cilium_wireguard"]
+    mtls = by_mode["istio_mtls"]
+    assert wg.throughput_gbps_per_core > 10.0
+    assert mtls.throughput_gbps_per_core < 4.0
+    assert res.wireguard_vs_mtls_throughput_ratio > 3.0
+    assert wg.userspace_buffer_copies == 0
+    assert mtls.userspace_buffer_copies == 6
+
+
+def test_wireguard_tail_latency_beats_envoy_mtls_by_over_10x() -> None:
+    res = simulate_maglev_and_encryption(MaglevEncryptionRequest(mtu_bytes=1500))
+    by_mode = {p.mode: p for p in res.encryption_profiles}
+    assert by_mode["cilium_wireguard"].p99_latency_ms <= 0.25
+    assert by_mode["istio_mtls"].p99_latency_ms >= 2.2
+    assert res.wireguard_vs_mtls_p99_speedup > 10.0
+
+
+def test_jumbo_frame_9000_mtu_improves_wireguard_and_mtls_throughput() -> None:
+    std = simulate_maglev_and_encryption(MaglevEncryptionRequest(mtu_bytes=1500))
+    jumbo = simulate_maglev_and_encryption(MaglevEncryptionRequest(mtu_bytes=9000))
+    std_wg = next(p for p in std.encryption_profiles if p.mode == "cilium_wireguard")
+    jmb_wg = next(p for p in jumbo.encryption_profiles if p.mode == "cilium_wireguard")
+    assert jmb_wg.throughput_gbps_per_core > std_wg.throughput_gbps_per_core * 1.5
+    assert jmb_wg.p99_latency_ms < std_wg.p99_latency_ms
+
+
+def test_cilium_maglev_wireguard_configmap_yaml_contains_required_keys() -> None:
+    yaml_cfg = generate_cilium_maglev_config_yaml(
+        MaglevEncryptionRequest(table_size=2039, mtu_bytes=9000, encryption_mode="cilium_wireguard")
+    )
+    assert 'bpf-lb-algorithm: "maglev"' in yaml_cfg
+    assert 'bpf-lb-maglev-table-size: "2039"' in yaml_cfg
+    assert 'enable-wireguard: "true"' in yaml_cfg
+    assert 'mtu: "9000"' in yaml_cfg
+
+
+def test_api_mesh_maglev_encryption_endpoint_default_12_pods() -> None:
+    r = client.post(
+        "/api/v1/mesh/maglev-encryption",
+        json={"backend_pods": 12, "failed_backend_count": 1, "table_size": 1021},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["healthy_backends_after"] == 11
+    assert data["maglev_disruption_pct"] < 15.0
+    assert data["modulo_disruption_pct"] > 80.0
+    assert data["wireguard_vs_mtls_throughput_ratio"] > 3.0
+    assert len(data["backends"]) == 12
+
+
+def test_api_mesh_maglev_encryption_endpoint_16_pods_jumbo_mtu() -> None:
+    r = client.post(
+        "/api/v1/mesh/maglev-encryption",
+        json={
+            "backend_pods": 16,
+            "failed_backend_count": 1,
+            "table_size": 2039,
+            "mtu_bytes": 9000,
+            "cpu_cores": 32,
+        },
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert data["healthy_backends_after"] == 15
+    assert data["maglev_disruption_pct"] < 10.0
+    assert data["maglev_max_load_skew_pct"] < 1.2
+
+
+def test_api_mesh_maglev_encryption_rejects_non_prime_table_size_422() -> None:
+    r = client.post("/api/v1/mesh/maglev-encryption", json={"table_size": 1000})
+    assert r.status_code == 422
+
+
+def test_api_mesh_maglev_encryption_rejects_out_of_range_backends_422() -> None:
+    r = client.post("/api/v1/mesh/maglev-encryption", json={"backend_pods": 99})
+    assert r.status_code == 422

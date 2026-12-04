@@ -5,6 +5,8 @@
  * GitHub Pages console operates instantaneously with zero cold-start latency.
  */
 
+export * from "./maglevEngine";
+
 export const MAX_BPF_STACK_BYTES = 512;
 export const MAX_BPF_INSNS_LIMIT = 1_000_000;
 

@@ -1,4 +1,4 @@
-"""FastAPI Service for Stratos eBPF Mesh Kernel Observability, XDP DDoS & Tetragon Runtime Guard Lab."""
+"""FastAPI Service for Stratos eBPF Mesh Kernel Observability, XDP DDoS, Tetragon & Maglev Lab."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from app.ebpf_engine import (
     TETRAGON_ATTACK_PRESETS,
     FlamegraphRequest,
     FlamegraphResponse,
+    MaglevEncryptionRequest,
+    MaglevEncryptionResponse,
     MeshCompareRequest,
     MeshCompareResponse,
     TetragonAuditSuiteResponse,
@@ -24,17 +26,19 @@ from app.ebpf_engine import (
     evaluate_tetragon_syscall,
     generate_flamegraph,
     run_tetragon_audit_suite,
+    simulate_maglev_and_encryption,
     simulate_xdp_ddos,
     verify_ebpf_program,
 )
 
 app = FastAPI(
     title="Stratos eBPF Mesh Kernel API",
-    version="2.0.0",
+    version="3.0.0",
     description=(
         "Deterministic Linux kernel eBPF Sockmap service mesh model, XDP NIC-driver DDoS "
         "mitigation simulator, static eBPF bytecode verifier, ring-buffer CPU profiler, "
-        "and Cilium Tetragon in-kernel runtime syscall enforcement engine."
+        "Cilium Tetragon in-kernel runtime syscall enforcement, and Maglev L4 consistent "
+        "hashing + kernel WireGuard encryption simulator."
     ),
 )
 
@@ -51,8 +55,8 @@ def health_check() -> dict[str, str]:
     return {
         "status": "healthy",
         "service": "stratos-ebpf-kernel",
-        "kernel_model": "linux-6.8-ebpf-xdp-sockmap-tetragon",
-        "version": "2.0.0",
+        "kernel_model": "linux-6.8-ebpf-xdp-sockmap-tetragon-maglev",
+        "version": "3.0.0",
     }
 
 
@@ -64,6 +68,11 @@ def get_verifier_presets() -> dict[str, dict[str, str]]:
 @app.post("/api/v1/mesh/compare", response_model=MeshCompareResponse)
 def api_compare_mesh(req: MeshCompareRequest) -> MeshCompareResponse:
     return compare_service_mesh(req)
+
+
+@app.post("/api/v1/mesh/maglev-encryption", response_model=MaglevEncryptionResponse)
+def api_mesh_maglev_encryption(req: MaglevEncryptionRequest) -> MaglevEncryptionResponse:
+    return simulate_maglev_and_encryption(req)
 
 
 @app.post("/api/v1/xdp/simulate-ddos", response_model=XdpDdosResponse)
