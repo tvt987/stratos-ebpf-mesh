@@ -32,6 +32,25 @@ function formatDecisionUs(us: number): string {
   return `${us.toFixed(2)} us`;
 }
 
+function splitStageLabel(label: string): [string, string] {
+  if (label.length <= 20) return [label, ""];
+  const words = label.split(/\s+/);
+  let line1 = "";
+  let idx = 0;
+  while (idx < words.length) {
+    const candidate = line1 ? `${line1} ${words[idx]}` : words[idx];
+    if (candidate.length > 20 && line1.length > 0) break;
+    line1 = candidate;
+    idx += 1;
+  }
+  const rest = words.slice(idx).join(" ");
+  if (!rest) {
+    return [label.slice(0, 20), label.slice(20, 40)];
+  }
+  const line2 = rest.length > 21 ? `${rest.slice(0, 19)}..` : rest;
+  return [line1.length > 21 ? `${line1.slice(0, 19)}..` : line1, line2];
+}
+
 export const TetragonGuardLab: React.FC<TetragonGuardLabProps> = ({ t }) => {
   const [policy, setPolicy] = useState<TetragonPolicyConfig>({
     ...DEFAULT_TETRAGON_POLICY,
@@ -155,10 +174,10 @@ export const TetragonGuardLab: React.FC<TetragonGuardLabProps> = ({ t }) => {
 
   // SVG kill-chain layout
   const svgW = 860;
-  const svgH = 212;
+  const svgH = 248;
   const stages = evalResult.kill_chain_timeline;
-  const nodeW = 148;
-  const nodeH = 74;
+  const nodeW = 152;
+  const nodeH = 78;
   const stepX = stages.length > 1 ? (svgW - 40 - nodeW) / (stages.length - 1) : 0;
 
   return (
@@ -374,10 +393,10 @@ export const TetragonGuardLab: React.FC<TetragonGuardLabProps> = ({ t }) => {
                       setProbeEvent((ev) => ({ ...ev, syscall: e.target.value as SyscallType }));
                     }}
                   >
-                    <option value="execve">execve (__x64_sys_execve)</option>
-                    <option value="openat">openat (security_file_open)</option>
-                    <option value="tcp_connect">tcp_connect (kprobe/tcp_connect)</option>
-                    <option value="ptrace">ptrace (__x64_sys_ptrace)</option>
+                    <option value="execve">execve (sys_execve)</option>
+                    <option value="openat">openat (lsm/file_open)</option>
+                    <option value="tcp_connect">tcp_connect (kprobe)</option>
+                    <option value="ptrace">ptrace (sys_ptrace)</option>
                   </select>
                 </label>
 
@@ -429,13 +448,13 @@ export const TetragonGuardLab: React.FC<TetragonGuardLabProps> = ({ t }) => {
                 aria-label="Live Tetragon Syscall Kill-Chain Timeline"
               >
                 {/* Ring-3 vs Ring-0 Architectural Boundary */}
-                <rect x="10" y="10" width={svgW - 20} height="86" fill="rgba(6, 182, 212, 0.04)" stroke="#1E293B" />
-                <text x="20" y="25" fill="#8C9DB5" fontSize="9.5" fontFamily="JetBrains Mono" fontWeight="600">
+                <rect x="10" y="8" width={svgW - 20} height="108" fill="rgba(6, 182, 212, 0.04)" stroke="#1E293B" />
+                <text x="20" y="23" fill="#8C9DB5" fontSize="9.5" fontFamily="JetBrains Mono" fontWeight="600">
                   RING-3 // CONTAINER USERSPACE &amp; AGENT BOUNDARY
                 </text>
 
-                <rect x="10" y="102" width={svgW - 20} height="98" fill="rgba(132, 204, 22, 0.04)" stroke="#1E293B" />
-                <text x="20" y="191" fill="#84CC16" fontSize="9.5" fontFamily="JetBrains Mono" fontWeight="600">
+                <rect x="10" y="124" width={svgW - 20} height="116" fill="rgba(132, 204, 22, 0.04)" stroke="#1E293B" />
+                <text x="20" y="230" fill="#84CC16" fontSize="9.5" fontFamily="JetBrains Mono" fontWeight="600">
                   RING-0 // LINUX KERNEL EBPF KPROBE / LSM ENFORCEMENT CONTEXT
                 </text>
 
@@ -445,10 +464,10 @@ export const TetragonGuardLab: React.FC<TetragonGuardLabProps> = ({ t }) => {
                   const next = stages[idx + 1];
                   const x1 = 20 + idx * stepX + nodeW;
                   const y1 =
-                    st.domain === "userspace_container" || st.domain === "userspace_agent" ? 56 : 140;
+                    st.domain === "userspace_container" || st.domain === "userspace_agent" ? 70 : 172;
                   const x2 = 20 + (idx + 1) * stepX;
                   const y2 =
-                    next.domain === "userspace_container" || next.domain === "userspace_agent" ? 56 : 140;
+                    next.domain === "userspace_container" || next.domain === "userspace_agent" ? 70 : 172;
                   const segColor =
                     next.status === "BREACHED"
                       ? "#F43F5E"
@@ -475,14 +494,14 @@ export const TetragonGuardLab: React.FC<TetragonGuardLabProps> = ({ t }) => {
                 {stages.map((st, idx) => {
                   const x = 20 + idx * stepX;
                   const isRing3 = st.domain === "userspace_container" || st.domain === "userspace_agent";
-                  const y = isRing3 ? 28 : 108;
+                  const y = isRing3 ? 31 : 133;
                   const isLateKill =
                     st.status === "TERMINATED" && !evalResult.prevented_before_userspace_return;
                   const palette = isLateKill
                     ? { stroke: "#F43F5E", fill: "rgba(244, 63, 94, 0.18)", text: "#FDA4AF" }
                     : STATUS_PALETTE[st.status];
                   const isSelected = activeStage?.stage_id === st.stage_id;
-                  const shortLabel = st.label.length > 21 ? `${st.label.slice(0, 19)}..` : st.label;
+                  const [line1, line2] = splitStageLabel(st.label);
 
                   return (
                     <g
@@ -502,9 +521,9 @@ export const TetragonGuardLab: React.FC<TetragonGuardLabProps> = ({ t }) => {
                       />
                       <text
                         x={x + 8}
-                        y={y + 17}
+                        y={y + 16}
                         fill={palette.text}
-                        fontSize="9"
+                        fontSize="8.8"
                         fontWeight="700"
                         fontFamily="JetBrains Mono"
                       >
@@ -512,15 +531,27 @@ export const TetragonGuardLab: React.FC<TetragonGuardLabProps> = ({ t }) => {
                       </text>
                       <text
                         x={x + 8}
-                        y={y + 38}
+                        y={y + 34}
                         fill="#EEF2F7"
-                        fontSize="10"
+                        fontSize="9.8"
                         fontWeight="600"
                         fontFamily="JetBrains Mono"
                       >
-                        {shortLabel}
+                        {line1}
                       </text>
-                      <text x={x + 8} y={y + 58} fill="#AEBFD4" fontSize="8.8" fontFamily="JetBrains Mono">
+                      {line2 && (
+                        <text
+                          x={x + 8}
+                          y={y + 49}
+                          fill="#CBD5E1"
+                          fontSize="9.2"
+                          fontWeight="500"
+                          fontFamily="JetBrains Mono"
+                        >
+                          {line2}
+                        </text>
+                      )}
+                      <text x={x + 8} y={y + 67} fill="#8C9DB5" fontSize="8.3" fontFamily="JetBrains Mono">
                         {st.domain.replace("_", " ").toUpperCase()}
                       </text>
                     </g>
