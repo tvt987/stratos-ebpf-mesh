@@ -70,10 +70,10 @@ export const MaglevWireGuardLab: React.FC<MaglevWireGuardLabProps> = ({ t }) => 
 
   // SVG 1: Maglev Backend Flow Distribution Bar Chart
   const distW = 860;
-  const distH = 246;
+  const distH = 258;
   const padL = 52;
   const padR = 20;
-  const padT = 26;
+  const padT = 36;
   const padB = 46;
   const innerW = distW - padL - padR;
   const innerH = distH - padT - padB;
@@ -289,7 +289,7 @@ export const MaglevWireGuardLab: React.FC<MaglevWireGuardLabProps> = ({ t }) => 
                   );
                 })}
 
-                {/* Ideal uniform load line */}
+                {/* Ideal uniform load line + non-overlapping top-right legend */}
                 <line
                   x1={padL}
                   y1={idealY}
@@ -299,12 +299,21 @@ export const MaglevWireGuardLab: React.FC<MaglevWireGuardLabProps> = ({ t }) => 
                   strokeWidth={1.5}
                   strokeDasharray="6 4"
                 />
+                <line
+                  x1={distW - padR - 235}
+                  y1={12}
+                  x2={distW - padR - 210}
+                  y2={12}
+                  stroke="#06B6D4"
+                  strokeWidth={2}
+                  strokeDasharray="5 3"
+                />
                 <text
-                  x={distW - padR - 4}
-                  y={Math.max(14, idealY - 6)}
+                  x={distW - padR}
+                  y={16}
                   textAnchor="end"
                   fill="#06B6D4"
-                  fontSize="9.5"
+                  fontSize="10"
                   fontWeight="700"
                   fontFamily="JetBrains Mono"
                 >
