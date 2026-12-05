@@ -6,6 +6,16 @@
  */
 
 export * from "./maglevEngine";
+export {
+  type NicSpeedGbps,
+  type LayerCycleBudgetRequest,
+  type LayerCycleSpec,
+  type LayerCycleBudgetResponse,
+  type XdpTokenBucketRequest,
+  type XdpTokenBucketResponse,
+  evaluateLayerCycleBudget,
+  evaluateXdpTokenBucket,
+} from "./datapathEngine";
 
 export const MAX_BPF_STACK_BYTES = 512;
 export const MAX_BPF_INSNS_LIMIT = 1_000_000;
@@ -370,7 +380,7 @@ export interface XdpDdosRequest {
   attack_pps_millions: number;
   legitimate_pps_millions: number;
   attack_vector: AttackVector;
-  nic_speed_gbps: 10 | 25 | 40 | 100;
+  nic_speed_gbps: 10 | 25 | 40 | 100 | 400;
   cpu_cores: number;
 }
 

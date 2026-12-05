@@ -1,96 +1,85 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import type { AttackVector, MeshMode, XdpDdosResponse } from "../engines/datapathEngine";
+import type {
+  AttackVector,
+  MeshMode,
+  NicSpeedGbps,
+  XdpDdosResponse,
+} from "../engines/datapathEngine";
 import type { Locale, UiDictionary } from "../i18n";
 import {
-  FpsTelemetryAccumulator,
-  clampFrameDelta,
-  expDampAlpha,
-} from "../utils/studioMotion";
+  ClinicalDaylightPMREM,
+  ObsidianLabPMREM,
+  ThermalAlertPMREM,
+} from "../graphics/proceduralPmrem";
+import {
+  applyWorldBoxUvs,
+  createBrushedMetalPbr,
+  createCopperPcbPbr,
+  createForgedCarbonPbr,
+  createOpticalBreadboardPbr,
+} from "../graphics/proceduralPbrFoundry";
+import {
+  createAirlockGateShockwaveMaterial,
+  createBpfRingBufMaterial,
+  createChamberBackdropMaterial,
+  createPacketStreamBusMaterial,
+  createSectionCutawayMaterial,
+} from "../graphics/ebpfShaders";
+import {
+  StudioStageRuntime,
+  dampFactor,
+  type RenderTier,
+} from "../graphics/studioStageRuntime";
+import {
+  HoverCalloutManager,
+  type CalloutAnchor,
+  type ProjectedCalloutPin,
+} from "../graphics/spatialToolsOverlay";
 
-export type CameraPreset = "pipeline" | "xdp_edge" | "top";
+export type CameraPreset = "hero" | "xdp_cutaway" | "sockmap_macro" | "top_down";
+export type StudioLightingPreset = "obsidian" | "noon" | "dusk";
+export type PickableHardwareId =
+  | "nic_ring"
+  | "xdp_prism"
+  | "sockmap_bridge"
+  | "legacy_labyrinth"
+  | "pod_terminals";
 
-interface KernelPipeline3DProps {
+export interface KernelPipeline3DProps {
   mode: MeshMode;
   attackPpsMillions: number;
   floodActive: boolean;
   attackVector: AttackVector;
+  nicSpeedGbps: NicSpeedGbps;
   xdpResult: XdpDdosResponse;
   p99Ms: number;
+  cameraPreset: CameraPreset;
+  lightingPreset: StudioLightingPreset;
+  isPaused: boolean;
+  cameraResetSeq: number;
+  zoomStepSeq: number;
+  zoomStepDir: number;
+  locale: Locale;
   t: UiDictionary;
-  isPaused?: boolean;
-  onTogglePause?: () => void;
-  cameraResetSeq?: number;
-  onResetCamera?: () => void;
-  locale?: Locale;
+  onPickHardware: (id: PickableHardwareId) => void;
+  onTogglePause: () => void;
+  onZoomStep: (dir: number) => void;
+  onResetCamera: () => void;
+  onFpsReport?: (fps: number, cpuMs: number, tier: RenderTier) => void;
 }
 
-interface StageMeta {
-  id: string;
-  title: string;
-  x: number;
-  ebpfHook: string;
-  sidecarHook: string;
-  ebpfDetail: string;
-  sidecarDetail: string;
-}
-
-const STAGES: StageMeta[] = [
-  {
-    id: "nic_ring",
-    title: "01 // 100GbE NIC RX RING",
-    x: -11,
-    ebpfHook: "mlx5e_napi_poll (DMA Ring)",
-    sidecarHook: "mlx5e_napi_poll (DMA Ring)",
-    ebpfDetail: "Zero-copy DMA frame arrival across RSS hardware queues before kernel memory allocation.",
-    sidecarDetail: "NIC DMA ring feeds every packet directly into ksoftirqd and __alloc_skb slab allocator.",
-  },
-  {
-    id: "xdp_hook",
-    title: "02 // XDP DRIVER HOOK",
-    x: -5.5,
-    ebpfHook: "SEC(\"xdp\") -> XDP_DROP (14 ns/pkt)",
-    sidecarHook: "BYPASSED (No XDP Attached)",
-    ebpfDetail: "JIT-compiled eBPF drops SYN/RST flood frames inside the NIC driver with 0 sk_buff allocations.",
-    sidecarDetail: "Malicious packets bypass NIC edge unchallenged and enter Linux netfilter & conntrack tables.",
-  },
-  {
-    id: "bpf_maps",
-    title: "03 // BPF MAPS vs IPTABLES",
-    x: 0,
-    ebpfHook: "BPF_MAP_TYPE_SOCKHASH + Per-CPU LRU",
-    sidecarHook: "iptables PREROUTING + nf_conntrack",
-    ebpfDetail: "O(1) lock-free per-CPU BPF hash lookups resolve socket peers and L4 policy without spinlocks.",
-    sidecarDetail: "O(N) iptables rule walk and global nf_conntrack spinlock saturate CPU cores past ~1.5M pps.",
-  },
-  {
-    id: "datapath",
-    title: "04 // SOCKMAP vs SIDECAR",
-    x: 5.5,
-    ebpfHook: "BPF_PROG_TYPE_SK_MSG Zero-Copy Conduit",
-    sidecarHook: "Envoy Userspace Detour (2x Loopback)",
-    ebpfDetail: "bpf_msg_redirect_hash splices socket payloads directly between peers; 0 TCP/IP stack traversals.",
-    sidecarDetail: "Packets take an elevated userspace Envoy proxy detour with 6 buffer copies and 8 context switches.",
-  },
-  {
-    id: "k8s_pods",
-    title: "05 // K8S POD MESH",
-    x: 11,
-    ebpfHook: "Protected Pods (0.0% Flood CPU Tax)",
-    sidecarHook: "Saturated Pods (Envoy + SoftIRQ Tax)",
-    ebpfDetail: "Application containers receive 100% legitimate traffic at sub-0.20ms P99 latency.",
-    sidecarDetail: "Per-pod 65MB Envoy sidecars & softirq livelock starve production application handlers.",
-  },
-];
-
-const CAMERA_TARGETS: Record<CameraPreset, { pos: [number, number, number]; look: [number, number, number] }> = {
-  pipeline: { pos: [0, 8.6, 21.5], look: [0, 0.7, 0] },
-  xdp_edge: { pos: [-7.2, 4.2, 10.6], look: [-5.2, 0.8, 0] },
-  top: { pos: [0, 24.5, 4.2], look: [0, 0, 0] },
+const CAMERA_POSES: Record<
+  CameraPreset,
+  { pos: readonly [number, number, number]; look: readonly [number, number, number] }
+> = {
+  hero: { pos: [-0.2, 9.1, 21.8], look: [-0.15, 0.45, 0.0] },
+  xdp_cutaway: { pos: [-8.0, 4.3, 8.6], look: [-4.6, 0.9, 0.1] },
+  sockmap_macro: { pos: [2.2, 4.1, 9.6], look: [1.6, 0.55, 0.0] },
+  top_down: { pos: [0.0, 22.8, 4.8], look: [0.0, 0.0, 0.0] },
 };
 
-interface PacketState {
-  mesh: THREE.Mesh;
+interface PacketUnit {
   isAttack: boolean;
   progress: number;
   speed: number;
@@ -98,7 +87,127 @@ interface PacketState {
   phase: number;
   deflected: boolean;
   deflectTime: number;
-  deflectVel: THREE.Vector3;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+}
+
+function buildRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const s = new THREE.Shape();
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return s;
+}
+
+function buildOctagonShape(radius: number): THREE.Shape {
+  const s = new THREE.Shape();
+  for (let i = 0; i < 8; i += 1) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    const x = Math.cos(a) * radius;
+    const y = Math.sin(a) * radius;
+    if (i === 0) s.moveTo(x, y);
+    else s.lineTo(x, y);
+  }
+  s.closePath();
+  return s;
+}
+
+function createContactShadowTexture(): THREE.DataTexture {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    const ny = (y / (size - 1)) * 2 - 1;
+    for (let x = 0; x < size; x += 1) {
+      const nx = (x / (size - 1)) * 2 - 1;
+      const d = Math.hypot(nx * 0.88, ny * 1.15);
+      const alpha = Math.max(0, 1 - d) ** 2.2 * 0.72;
+      const idx = (y * size + x) * 4;
+      data[idx] = 2;
+      data[idx + 1] = 4;
+      data[idx + 2] = 8;
+      data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildDynamicAnchors(
+  mode: MeshMode,
+  attackPps: number,
+  floodActive: boolean,
+  nicSpeedGbps: NicSpeedGbps,
+  xdpResult: XdpDdosResponse,
+  p99Ms: number,
+): Record<PickableHardwareId, CalloutAnchor> {
+  const isEbpf = mode === "ebpf_sockmap";
+  const xdpLayer = xdpResult.layers.find((l) => l.layer === "xdp_native");
+  const iptLayer = xdpResult.layers.find((l) => l.layer === "iptables_raw");
+  const podCpu = isEbpf
+    ? (xdpLayer?.pod_cpu_saturation_pct ?? 0).toFixed(1)
+    : (iptLayer?.pod_cpu_saturation_pct ?? 99).toFixed(1);
+
+  return {
+    nic_ring: {
+      id: "nic_ring",
+      worldPos: [-9.6, 2.3, 0],
+      title: `${nicSpeedGbps}GbE QSFP-DD NIC`,
+      subtitle: `DMA rx_ring | ${xdpResult.wire_rate_max_mpps.toFixed(1)} Mpps wire max`,
+      badge: "DMA RING",
+      accent: "cyan",
+    },
+    xdp_prism: {
+      id: "xdp_prism",
+      worldPos: [-4.2, 2.55, 0],
+      title: isEbpf ? "XDP_DROP Deflector Prism" : "XDP Hook Bypassed",
+      subtitle: isEbpf
+        ? floodActive
+          ? `Dropping ${attackPps.toFixed(1)}M PPS @ 14 ns/pkt (0 sk_buff)`
+          : "Pre-sk_buff driver shield armed (14 ns/pkt)"
+        : "Click to re-engage XDP_DROP before netfilter",
+      badge: isEbpf ? "XDP ARMED" : "BYPASSED",
+      accent: isEbpf ? "lime" : "crimson",
+    },
+    sockmap_bridge: {
+      id: "sockmap_bridge",
+      worldPos: [1.8, 2.95, 0],
+      title: "eBPF Sockmap Fastpath",
+      subtitle: isEbpf
+        ? `sk_msg zero-copy bridge | P99 ${p99Ms.toFixed(2)} ms`
+        : "Standby — click to bypass legacy sidecar",
+      badge: isEbpf ? "O(1) ACTIVE" : "STANDBY",
+      accent: isEbpf ? "copper" : "cyan",
+    },
+    legacy_labyrinth: {
+      id: "legacy_labyrinth",
+      worldPos: [1.8, 0.3, 1.8],
+      title: "Legacy iptables + Envoy",
+      subtitle: isEbpf
+        ? "Sunken slowpath bypassed (0 TCP traversals)"
+        : `6 copies / 8 ctx-sw | P99 ${p99Ms.toFixed(2)} ms`,
+      badge: isEbpf ? "BYPASSED" : "CONGESTED",
+      accent: isEbpf ? "violet" : "crimson",
+    },
+    pod_terminals: {
+      id: "pod_terminals",
+      worldPos: [8.9, 2.35, 0],
+      title: "K8s Pod Socket Rack",
+      subtitle: floodActive
+        ? `Pod CPU Tax ${podCpu}% | ${isEbpf ? "100% legit" : iptLayer?.status ?? "COLLAPSED"}`
+        : `Nominal RPC | P99 ${p99Ms.toFixed(2)} ms`,
+      badge: isEbpf ? "PROTECTED" : "SATURATED",
+      accent: isEbpf ? "lime" : "crimson",
+    },
+  };
 }
 
 export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
@@ -106,330 +215,1064 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
   attackPpsMillions,
   floodActive,
   attackVector,
+  nicSpeedGbps,
   xdpResult,
   p99Ms,
+  cameraPreset,
+  lightingPreset,
+  isPaused,
+  cameraResetSeq,
+  zoomStepSeq,
+  zoomStepDir,
+  locale,
   t,
-  isPaused = false,
+  onPickHardware,
   onTogglePause,
-  cameraResetSeq = 0,
+  onZoomStep,
   onResetCamera,
-  locale = "en",
+  onFpsReport,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const fpsPillRef = useRef<HTMLSpanElement | null>(null);
-  const syncLoopRef = useRef<(() => void) | null>(null);
-  const resetCameraInnerRef = useRef<(() => void) | null>(null);
-  const [cameraPreset, setCameraPreset] = useState<CameraPreset>("pipeline");
-  const [selectedStageId, setSelectedStageId] = useState<string>("xdp_hook");
+  const fpsBadgeRef = useRef<HTMLSpanElement | null>(null);
+  const dropCounterRef = useRef<HTMLSpanElement | null>(null);
+  const syncSceneRef = useRef<(() => void) | null>(null);
+  const snapCameraRef = useRef<((preset: CameraPreset) => void) | null>(null);
+  const applyZoomRef = useRef<((dir: number) => void) | null>(null);
+  const resetOrbitRef = useRef<(() => void) | null>(null);
+  const runtimeRef = useRef<StudioStageRuntime | null>(null);
+
+  const [hoveredPin, setHoveredPin] = useState<ProjectedCalloutPin | null>(null);
   const [webglUnavailable, setWebglUnavailable] = useState<boolean>(false);
 
-  const liveStateRef = useRef({
+  const hoveredIdRef = useRef<PickableHardwareId | null>(null);
+  const anchorsRef = useRef<Record<PickableHardwareId, CalloutAnchor>>(
+    buildDynamicAnchors(mode, attackPpsMillions, floodActive, nicSpeedGbps, xdpResult, p99Ms),
+  );
+  const livePropsRef = useRef({
     mode,
     attackPpsMillions,
     floodActive,
+    attackVector,
+    nicSpeedGbps,
     cameraPreset,
+    lightingPreset,
     isPaused,
+    p99Ms,
   });
 
   useEffect(() => {
-    liveStateRef.current = { mode, attackPpsMillions, floodActive, cameraPreset, isPaused };
-    syncLoopRef.current?.();
-  }, [mode, attackPpsMillions, floodActive, cameraPreset, isPaused]);
+    livePropsRef.current = {
+      mode,
+      attackPpsMillions,
+      floodActive,
+      attackVector,
+      nicSpeedGbps,
+      cameraPreset,
+      lightingPreset,
+      isPaused,
+      p99Ms,
+    };
+    anchorsRef.current = buildDynamicAnchors(
+      mode,
+      attackPpsMillions,
+      floodActive,
+      nicSpeedGbps,
+      xdpResult,
+      p99Ms,
+    );
+    runtimeRef.current?.setPaused(isPaused);
+    syncSceneRef.current?.();
+  }, [
+    mode,
+    attackPpsMillions,
+    floodActive,
+    attackVector,
+    nicSpeedGbps,
+    xdpResult,
+    p99Ms,
+    cameraPreset,
+    lightingPreset,
+    isPaused,
+  ]);
+
+  useEffect(() => {
+    snapCameraRef.current?.(cameraPreset);
+  }, [cameraPreset]);
 
   useEffect(() => {
     if (cameraResetSeq > 0) {
-      setCameraPreset("pipeline");
-      resetCameraInnerRef.current?.();
+      resetOrbitRef.current?.();
     }
   }, [cameraResetSeq]);
+
+  useEffect(() => {
+    if (zoomStepSeq > 0 && zoomStepDir !== 0) {
+      applyZoomRef.current?.(zoomStepDir);
+    }
+  }, [zoomStepSeq, zoomStepDir]);
 
   useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
 
-    let renderer: THREE.WebGLRenderer;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, 16 / 10, 0.2, 160);
+    camera.position.set(...CAMERA_POSES.hero.pos);
+    const currentLook = new THREE.Vector3(...CAMERA_POSES.hero.look);
+    camera.lookAt(currentLook);
+
+    let runtime: StudioStageRuntime;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+      runtime = new StudioStageRuntime({
+        container,
+        scene,
+        camera,
+        hasRaycast: true,
+        swiftshaderMinFrameIntervalMs: 145,
+        swiftshaderMaxDpr: 1.0,
+        onFrameMetrics: (clampedFps, cpuMs, tier) => {
+          const suffix = tier === "balanced-swiftshader" ? "SW" : "GPU";
+          const label = `${clampedFps} FPS · ${cpuMs.toFixed(1)}ms | ${suffix}`;
+          if (fpsBadgeRef.current && fpsBadgeRef.current.textContent !== label) {
+            fpsBadgeRef.current.textContent = label;
+          }
+          onFpsReport?.(clampedFps, cpuMs, tier);
+        },
+      });
     } catch {
       setWebglUnavailable(true);
       return;
     }
+    runtimeRef.current = runtime;
 
-    const width = container.clientWidth || 880;
-    const height = container.clientHeight || 460;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height);
-    renderer.setClearColor(0x0a0d12, 1);
-    container.replaceChildren(renderer.domElement);
+    const isSw = runtime.renderTier === "balanced-swiftshader";
+    const texSize: 256 | 512 = isSw ? 256 : 512;
+    const registry = runtime.registry;
 
-    const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x0a0d12, 0.017);
+    // 1. Pre-baked PMREM IBL rigs (dirty-checked, zero per-frame cubemap rebuilds)
+    const obsidianPmrem = new ObsidianLabPMREM(runtime.renderer);
+    const noonPmrem = new ClinicalDaylightPMREM(runtime.renderer);
+    const duskPmrem = new ThermalAlertPMREM(runtime.renderer);
+    registry.trackMany([obsidianPmrem, noonPmrem, duskPmrem]);
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 120);
-    camera.position.set(...CAMERA_TARGETS.pipeline.pos);
-    const currentLook = new THREE.Vector3(...CAMERA_TARGETS.pipeline.look);
-    camera.lookAt(currentLook);
+    // 2. Lighting Rig: ZERO PointLights! Directional Key (shadow caster) + Rim + Hemisphere
+    const keyLight = new THREE.DirectionalLight(0xe8f4ff, 2.65);
+    keyLight.position.set(10, 18, 13);
+    keyLight.castShadow = true;
+    const shadowSize = isSw ? 512 : 2048;
+    keyLight.shadow.mapSize.set(shadowSize, shadowSize);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 48;
+    keyLight.shadow.camera.left = -16;
+    keyLight.shadow.camera.right = 16;
+    keyLight.shadow.camera.top = 12;
+    keyLight.shadow.camera.bottom = -12;
+    keyLight.shadow.bias = -0.0005;
+    scene.add(keyLight);
 
-    // Lighting
-    scene.add(new THREE.AmbientLight(0xdbeafe, 0.65));
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.9);
-    dirLight.position.set(8, 16, 12);
-    scene.add(dirLight);
-    const limePoint = new THREE.PointLight(0x84cc16, 2.2, 24);
-    limePoint.position.set(-5.5, 2.4, 2.5);
-    scene.add(limePoint);
-    const violetPoint = new THREE.PointLight(0xa855f7, 1.8, 22);
-    violetPoint.position.set(5.5, 4.5, 2.5);
-    scene.add(violetPoint);
+    const rimLight = new THREE.DirectionalLight(0xf59e0b, 1.35);
+    rimLight.position.set(-14, 9, -12);
+    scene.add(rimLight);
 
-    // Architectural grid floor
-    const grid = new THREE.GridHelper(38, 38, 0x243042, 0x151e2c);
-    grid.position.y = -2.2;
-    scene.add(grid);
+    const hemiLight = new THREE.HemisphereLight(0x8bbde0, 0x182232, 0.9);
+    scene.add(hemiLight);
 
-    // Clickable stage colliders & visual anchors
-    const clickableMeshes: THREE.Object3D[] = [];
-    const stageBaseMat = new THREE.MeshStandardMaterial({
-      color: 0x111620,
-      metalness: 0.35,
-      roughness: 0.65,
+    // 3. Seven Procedural PBR Texture Stacks (29 unique GPU textures, normalStrength <= 0.65)
+    const copperPcbPbr = createCopperPcbPbr({
+      size: texSize,
+      solderMask: "obsidian",
+      repeatX: 3,
+      repeatY: 2,
+      normalStrength: 0.6,
+      registry,
     });
-    const edgeLineMat = new THREE.LineBasicMaterial({ color: 0x2c3c54 });
-
-    STAGES.forEach((st) => {
-      const baseGeo = new THREE.BoxGeometry(3.4, 0.35, 6.2);
-      const baseMesh = new THREE.Mesh(baseGeo, stageBaseMat);
-      baseMesh.position.set(st.x, -1.95, 0);
-      baseMesh.userData = { stageId: st.id };
-      scene.add(baseMesh);
-      clickableMeshes.push(baseMesh);
-
-      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(baseGeo), edgeLineMat);
-      edges.position.copy(baseMesh.position);
-      scene.add(edges);
+    const titaniumPbr = createBrushedMetalPbr({
+      size: texSize,
+      preset: "brushed-titanium",
+      repeatX: 2,
+      repeatY: 2,
+      normalStrength: 0.55,
+      registry,
+    });
+    const obsidianMetalPbr = createBrushedMetalPbr({
+      size: texSize,
+      preset: "anodized-obsidian",
+      repeatX: 2,
+      repeatY: 2,
+      normalStrength: 0.55,
+      registry,
+    });
+    const copperBronzePbr = createBrushedMetalPbr({
+      size: texSize,
+      preset: "fluted-bronze",
+      flutedRibs: 16,
+      repeatX: 2,
+      repeatY: 1,
+      normalStrength: 0.6,
+      registry,
+    });
+    const goldPbr = createBrushedMetalPbr({
+      size: texSize,
+      preset: "champagne-gold",
+      repeatX: 2,
+      repeatY: 2,
+      normalStrength: 0.5,
+      registry,
+    });
+    const carbonPbr = createForgedCarbonPbr({
+      size: texSize,
+      pattern: "twill",
+      repeatX: 2,
+      repeatY: 2,
+      normalStrength: 0.55,
+      registry,
+    });
+    const breadboardPbr = createOpticalBreadboardPbr({
+      size: texSize,
+      holesPerTile: 8,
+      repeatX: 5,
+      repeatY: 2.5,
+      normalStrength: 0.58,
+      registry,
     });
 
-    // Stage 1: 100GbE NIC Ring (rotating cyan torus + ingress hub)
-    const nicGroup = new THREE.Group();
-    nicGroup.position.set(-11, 0.3, 0);
-    const nicRingGeo = new THREE.TorusGeometry(1.55, 0.14, 16, 48);
-    const nicRingMat = new THREE.MeshStandardMaterial({
-      color: 0x06b6d4,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 0.55,
-      metalness: 0.6,
-      roughness: 0.25,
-    });
-    const nicRing = new THREE.Mesh(nicRingGeo, nicRingMat);
-    nicRing.rotation.y = Math.PI / 2;
-    nicRing.userData = { stageId: "nic_ring" };
-    nicGroup.add(nicRing);
-    clickableMeshes.push(nicRing);
+    const normalScaleCap = new THREE.Vector2(0.24, 0.24);
 
-    const nicInnerGeo = new THREE.TorusGeometry(1.05, 0.06, 12, 32);
-    const nicInner = new THREE.Mesh(
-      nicInnerGeo,
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true }),
+    const pcbMat = new THREE.MeshStandardMaterial({
+      map: copperPcbPbr.map,
+      normalMap: copperPcbPbr.normalMap,
+      normalScale: normalScaleCap,
+      roughnessMap: copperPcbPbr.roughnessMap,
+      metalnessMap: copperPcbPbr.metalnessMap,
+      emissive: new THREE.Color(0x84cc16),
+      emissiveMap: copperPcbPbr.emissiveMap,
+      emissiveIntensity: 0.42,
+      roughness: 0.42,
+      metalness: 0.55,
+    });
+
+    const titaniumMat = new THREE.MeshStandardMaterial({
+      map: titaniumPbr.map,
+      normalMap: titaniumPbr.normalMap,
+      normalScale: normalScaleCap,
+      roughnessMap: titaniumPbr.roughnessMap,
+      metalnessMap: titaniumPbr.metalnessMap,
+      roughness: 0.28,
+      metalness: 0.88,
+    });
+
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      map: obsidianMetalPbr.map,
+      normalMap: obsidianMetalPbr.normalMap,
+      normalScale: normalScaleCap,
+      roughnessMap: obsidianMetalPbr.roughnessMap,
+      metalnessMap: obsidianMetalPbr.metalnessMap,
+      roughness: 0.36,
+      metalness: 0.78,
+    });
+
+    const copperMat = new THREE.MeshStandardMaterial({
+      map: copperBronzePbr.map,
+      normalMap: copperBronzePbr.normalMap,
+      normalScale: normalScaleCap,
+      roughnessMap: copperBronzePbr.roughnessMap,
+      metalnessMap: copperBronzePbr.metalnessMap,
+      roughness: 0.24,
+      metalness: 0.92,
+    });
+
+    const goldMat = new THREE.MeshStandardMaterial({
+      map: goldPbr.map,
+      normalMap: goldPbr.normalMap,
+      normalScale: normalScaleCap,
+      roughnessMap: goldPbr.roughnessMap,
+      metalnessMap: goldPbr.metalnessMap,
+      roughness: 0.2,
+      metalness: 0.95,
+    });
+
+    const carbonMat = new THREE.MeshStandardMaterial({
+      map: carbonPbr.map,
+      normalMap: carbonPbr.normalMap,
+      normalScale: normalScaleCap,
+      roughnessMap: carbonPbr.roughnessMap,
+      metalnessMap: carbonPbr.metalnessMap,
+      roughness: 0.34,
+      metalness: 0.48,
+    });
+
+    const breadboardMat = new THREE.MeshStandardMaterial({
+      map: breadboardPbr.map,
+      normalMap: breadboardPbr.normalMap,
+      normalScale: normalScaleCap,
+      roughnessMap: breadboardPbr.roughnessMap,
+      metalnessMap: breadboardPbr.metalnessMap,
+      roughness: 0.4,
+      metalness: 0.72,
+    });
+
+    // 4. Five Custom GLSL Shaders
+    const chamberMat = createChamberBackdropMaterial();
+    const xdpPrismShaderMat = createAirlockGateShockwaveMaterial();
+    const sockmapBeamMat = createPacketStreamBusMaterial({ speed: 1.8, direction: 1.0, mode: 0.0, intensity: 1.15 });
+    const nicFiberBeamMat = createPacketStreamBusMaterial({ speed: 2.1, direction: 1.0, mode: 0.0, intensity: 1.05 });
+    const sidecarSpiralBeamMat = createPacketStreamBusMaterial({ speed: 0.85, direction: 1.0, mode: 2.0, intensity: 0.9 });
+    const cutawayTrenchMat = createSectionCutawayMaterial({
+      baseColorHex: "#151d2b",
+      pocheColorHex: "#0b111a",
+      rimColorHex: "#d9822b",
+      cutHeight: 0.55,
+      cutEnabled: false,
+    });
+    const bpfRingBufMat = createBpfRingBufMaterial();
+    const nicRingBufMat = createBpfRingBufMaterial();
+
+    // 5. Architectural Silicon Lab Backdrop Dome & Contact-Grounded Benchtop
+    const chamberDome = new THREE.Mesh(new THREE.SphereGeometry(68, 32, 20), chamberMat);
+    scene.add(chamberDome);
+
+    const benchSurfaceMat = new THREE.MeshStandardMaterial({
+      color: 0x0b1019,
+      roughness: 0.72,
+      metalness: 0.24,
+    });
+    const benchSurface = new THREE.Mesh(new THREE.PlaneGeometry(88, 56), benchSurfaceMat);
+    benchSurface.rotation.x = -Math.PI / 2;
+    benchSurface.position.y = -2.28;
+    benchSurface.receiveShadow = true;
+    scene.add(benchSurface);
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(36, 11, 0.4), obsidianMat);
+    backWall.position.set(0, 3.0, -9.8);
+    backWall.receiveShadow = true;
+    scene.add(backWall);
+
+    const ribGeo = new THREE.BoxGeometry(0.18, 9.8, 0.25);
+    const ribInst = new THREE.InstancedMesh(ribGeo, carbonMat, 24);
+    const tmpObj = new THREE.Object3D();
+    for (let i = 0; i < 24; i += 1) {
+      tmpObj.position.set(-15.5 + i * 1.35, 3.0, -9.52);
+      tmpObj.rotation.set(0, 0, 0);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      ribInst.setMatrixAt(i, tmpObj.matrix);
+    }
+    ribInst.instanceMatrix.needsUpdate = true;
+    scene.add(ribInst);
+
+    const contactShadowTex = registry.track(createContactShadowTexture());
+    const contactShadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(29.0, 14.5),
+      new THREE.MeshBasicMaterial({
+        map: contactShadowTex,
+        transparent: true,
+        depthWrite: false,
+      }),
     );
-    nicInner.rotation.y = Math.PI / 2;
-    nicGroup.add(nicInner);
+    contactShadow.rotation.x = -Math.PI / 2;
+    contactShadow.position.y = -2.26;
+    scene.add(contactShadow);
+
+    const clickableTargets: THREE.Object3D[] = [];
+    const tagPickable = (obj: THREE.Object3D, id: PickableHardwareId) => {
+      obj.userData.hardwareId = id;
+      clickableTargets.push(obj);
+    };
+
+    // 6. Machined Optical Breadboard Plinth + 4 Lathe Isolation Feet
+    const plinthShape = buildRoundedRectShape(24.6, 11.0, 0.65);
+    const plinthGeo = new THREE.ExtrudeGeometry(plinthShape, {
+      depth: 0.68,
+      bevelEnabled: true,
+      bevelThickness: 0.12,
+      bevelSize: 0.12,
+      bevelSegments: 3,
+    });
+    plinthGeo.rotateX(Math.PI / 2);
+    applyWorldBoxUvs(plinthGeo, 3.2);
+    const plinthMesh = new THREE.Mesh(plinthGeo, breadboardMat);
+    plinthMesh.position.set(0, -1.12, 0);
+    plinthMesh.castShadow = true;
+    plinthMesh.receiveShadow = true;
+    scene.add(plinthMesh);
+
+    const footProfile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.76, 0.0),
+      new THREE.Vector2(0.72, 0.18),
+      new THREE.Vector2(0.54, 0.28),
+      new THREE.Vector2(0.58, 0.56),
+      new THREE.Vector2(0.46, 0.72),
+      new THREE.Vector2(0.62, 0.92),
+      new THREE.Vector2(0.0, 0.92),
+    ];
+    const footGeo = new THREE.LatheGeometry(footProfile, 48);
+    const feetInst = new THREE.InstancedMesh(footGeo, titaniumMat, 4);
+    const footPositions: Array<[number, number]> = [
+      [-10.6, -4.2],
+      [10.6, -4.2],
+      [-10.6, 4.2],
+      [10.6, 4.2],
+    ];
+    footPositions.forEach(([fx, fz], idx) => {
+      tmpObj.position.set(fx, -2.26, fz);
+      tmpObj.rotation.set(0, 0, 0);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      feetInst.setMatrixAt(idx, tmpObj.matrix);
+    });
+    feetInst.instanceMatrix.needsUpdate = true;
+    feetInst.castShadow = true;
+    scene.add(feetInst);
+
+    // 7. Multilayer 400GbE Copper PCB Deck (Cutaway Recessed Cavity for Sunken Legacy Labyrinth)
+    const addPcbSlab = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      applyWorldBoxUvs(g, 5.4);
+      const m = new THREE.Mesh(g, pcbMat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      scene.add(m);
+      return m;
+    };
+    addPcbSlab(9.6, 0.34, 9.6, -6.8, -0.92, 0.0);
+    addPcbSlab(5.8, 0.34, 9.6, 8.7, -0.92, 0.0);
+    addPcbSlab(7.8, 0.34, 2.25, 1.9, -0.92, -3.675);
+    addPcbSlab(7.8, 0.34, 2.25, 1.9, -0.92, 3.675);
+
+    const trimRailGeoLong = new THREE.BoxGeometry(23.4, 0.14, 0.18);
+    const trimFront = new THREE.Mesh(trimRailGeoLong, copperMat);
+    trimFront.position.set(0, -0.78, 4.86);
+    scene.add(trimFront);
+    const trimBack = new THREE.Mesh(trimRailGeoLong, copperMat);
+    trimBack.position.set(0, -0.78, -4.86);
+    scene.add(trimBack);
+
+    const trenchFloor = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.16, 5.1), cutawayTrenchMat);
+    trenchFloor.position.set(1.9, -1.32, 0);
+    trenchFloor.receiveShadow = true;
+    tagPickable(trenchFloor, "legacy_labyrinth");
+    scene.add(trenchFloor);
+
+    const trenchWallBack = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.56, 0.16), cutawayTrenchMat);
+    trenchWallBack.position.set(1.9, -1.04, -2.55);
+    scene.add(trenchWallBack);
+
+    const trenchWallFront = new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.56, 0.16), cutawayTrenchMat);
+    trenchWallFront.position.set(1.9, -1.04, 2.55);
+    scene.add(trenchWallFront);
+
+    const trenchWallLeft = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 5.1), cutawayTrenchMat);
+    trenchWallLeft.position.set(-2.0, -1.04, 0);
+    scene.add(trenchWallLeft);
+
+    const trenchWallRight = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 5.1), cutawayTrenchMat);
+    trenchWallRight.position.set(5.8, -1.04, 0);
+    scene.add(trenchWallRight);
+
+    const boltGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.16, 6);
+    const boltInst = new THREE.InstancedMesh(boltGeo, goldMat, 16);
+    for (let i = 0; i < 8; i += 1) {
+      const bx = -10.8 + i * 3.08;
+      tmpObj.position.set(bx, -0.7, -4.45);
+      tmpObj.rotation.set(0, 0.3, 0);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      boltInst.setMatrixAt(i * 2, tmpObj.matrix);
+
+      tmpObj.position.set(bx, -0.7, 4.45);
+      tmpObj.updateMatrix();
+      boltInst.setMatrixAt(i * 2 + 1, tmpObj.matrix);
+    }
+    boltInst.instanceMatrix.needsUpdate = true;
+    scene.add(boltInst);
+
+    const smdGeo = new THREE.BoxGeometry(0.26, 0.14, 0.14);
+    const smdInst = new THREE.InstancedMesh(smdGeo, copperMat, 48);
+    for (let i = 0; i < 24; i += 1) {
+      const sx = -10.5 + (i % 12) * 1.9;
+      const sz = i < 12 ? -3.45 : 3.45;
+      tmpObj.position.set(sx, -0.68, sz);
+      tmpObj.rotation.set(0, 0, 0);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      smdInst.setMatrixAt(i * 2, tmpObj.matrix);
+
+      tmpObj.position.set(sx + 0.45, -0.68, sz + (i < 12 ? -0.45 : 0.45));
+      tmpObj.updateMatrix();
+      smdInst.setMatrixAt(i * 2 + 1, tmpObj.matrix);
+    }
+    smdInst.instanceMatrix.needsUpdate = true;
+    scene.add(smdInst);
+
+    // STAGE 1 (X = -9.4): Dual-Port 400GbE QSFP-DD Fiber Switch NIC Cage + DMA RX-Ring
+    const nicGroup = new THREE.Group();
+    nicGroup.position.set(-9.4, -0.74, 0);
     scene.add(nicGroup);
 
-    // Stage 2: XDP Driver Hook Shield (Hexagonal Lime Energy Barrier)
-    const xdpGroup = new THREE.Group();
-    xdpGroup.position.set(-5.5, 0.45, 0);
-    const shieldGeo = new THREE.CylinderGeometry(2.1, 2.1, 0.16, 6);
-    const shieldMat = new THREE.MeshStandardMaterial({
-      color: 0x84cc16,
-      emissive: 0x84cc16,
-      emissiveIntensity: 0.65,
-      transparent: true,
-      opacity: 0.32,
-      roughness: 0.2,
+    const nicBaseShape = buildRoundedRectShape(3.9, 6.2, 0.32);
+    const nicBaseGeo = new THREE.ExtrudeGeometry(nicBaseShape, {
+      depth: 1.55,
+      bevelEnabled: true,
+      bevelThickness: 0.1,
+      bevelSize: 0.1,
+      bevelSegments: 3,
     });
-    const shieldMesh = new THREE.Mesh(shieldGeo, shieldMat);
-    shieldMesh.rotation.z = Math.PI / 2;
-    shieldMesh.userData = { stageId: "xdp_hook" };
-    xdpGroup.add(shieldMesh);
-    clickableMeshes.push(shieldMesh);
+    nicBaseGeo.rotateX(Math.PI / 2);
+    applyWorldBoxUvs(nicBaseGeo, 2.2);
+    const nicChassis = new THREE.Mesh(nicBaseGeo, obsidianMat);
+    nicChassis.position.set(0, 1.55, 0);
+    nicChassis.castShadow = true;
+    nicChassis.receiveShadow = true;
+    tagPickable(nicChassis, "nic_ring");
+    nicGroup.add(nicChassis);
 
-    const shieldRimGeo = new THREE.RingGeometry(1.82, 2.15, 6);
-    const shieldRimMat = new THREE.MeshBasicMaterial({
-      color: 0x84cc16,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.9,
-    });
-    const shieldRim = new THREE.Mesh(shieldRimGeo, shieldRimMat);
-    shieldRim.rotation.y = Math.PI / 2;
-    xdpGroup.add(shieldRim);
+    const heatsinkPlate = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.18, 5.5), titaniumMat);
+    heatsinkPlate.position.set(0, 1.72, 0);
+    heatsinkPlate.castShadow = true;
+    tagPickable(heatsinkPlate, "nic_ring");
+    nicGroup.add(heatsinkPlate);
+
+    const finGeo = new THREE.BoxGeometry(3.25, 0.52, 0.09);
+    const finInst = new THREE.InstancedMesh(finGeo, titaniumMat, 18);
+    for (let i = 0; i < 18; i += 1) {
+      tmpObj.position.set(0, 2.04, -2.55 + i * 0.3);
+      tmpObj.rotation.set(0, 0, 0);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      finInst.setMatrixAt(i, tmpObj.matrix);
+    }
+    finInst.instanceMatrix.needsUpdate = true;
+    finInst.castShadow = true;
+    nicGroup.add(finInst);
+
+    for (const zSign of [-1, 1]) {
+      const hpCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-1.3, 1.78, zSign * 2.15),
+        new THREE.Vector3(0.0, 2.38, zSign * 1.9),
+        new THREE.Vector3(1.5, 1.78, zSign * 1.45),
+        new THREE.Vector3(2.2, 0.35, zSign * 1.35),
+      ]);
+      const hpMesh = new THREE.Mesh(new THREE.TubeGeometry(hpCurve, 44, 0.1, 16, false), copperMat);
+      hpMesh.castShadow = true;
+      nicGroup.add(hpMesh);
+    }
+
+    const cageGeo = new THREE.BoxGeometry(1.15, 0.72, 1.55);
+    const latchGeo = new THREE.BoxGeometry(0.28, 0.16, 1.25);
+    for (const zPos of [-1.45, 1.45]) {
+      const cage = new THREE.Mesh(cageGeo, titaniumMat);
+      cage.position.set(-2.15, 0.92, zPos);
+      cage.castShadow = true;
+      tagPickable(cage, "nic_ring");
+      nicGroup.add(cage);
+
+      const latch = new THREE.Mesh(latchGeo, goldMat);
+      latch.position.set(-2.78, 0.72, zPos);
+      nicGroup.add(latch);
+
+      for (const laneOffset of [-0.32, 0.32]) {
+        const fiberCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(-5.2, 0.42, zPos + laneOffset * 1.5),
+          new THREE.Vector3(-3.8, 0.78, zPos + laneOffset * 1.2),
+          new THREE.Vector3(-2.65, 0.92, zPos + laneOffset),
+        ]);
+        const fiber = new THREE.Mesh(
+          new THREE.TubeGeometry(fiberCurve, 44, 0.085, 14, false),
+          nicFiberBeamMat,
+        );
+        nicGroup.add(fiber);
+      }
+    }
+
+    const dmaRingProfile = [
+      new THREE.Vector2(1.02, -0.22),
+      new THREE.Vector2(1.38, -0.22),
+      new THREE.Vector2(1.44, -0.1),
+      new THREE.Vector2(1.44, 0.1),
+      new THREE.Vector2(1.38, 0.22),
+      new THREE.Vector2(1.02, 0.22),
+      new THREE.Vector2(0.96, 0.12),
+      new THREE.Vector2(0.96, -0.12),
+      new THREE.Vector2(1.02, -0.22),
+    ];
+    const dmaRingGeo = new THREE.LatheGeometry(dmaRingProfile, 64);
+    dmaRingGeo.rotateZ(Math.PI / 2);
+    const dmaRingCollar = new THREE.Mesh(dmaRingGeo, copperMat);
+    dmaRingCollar.position.set(2.25, 1.35, 0);
+    dmaRingCollar.castShadow = true;
+    tagPickable(dmaRingCollar, "nic_ring");
+    nicGroup.add(dmaRingCollar);
+
+    const dmaHoloDisc = new THREE.Mesh(new THREE.PlaneGeometry(2.15, 2.15), nicRingBufMat);
+    dmaHoloDisc.rotation.y = Math.PI / 2;
+    dmaHoloDisc.position.set(2.42, 1.35, 0);
+    nicGroup.add(dmaHoloDisc);
+
+    // STAGE 2 (X = -4.35): Angled Emerald XDP_DROP Deflector Prism
+    const xdpGroup = new THREE.Group();
+    xdpGroup.position.set(-4.35, -0.74, 0);
+    xdpGroup.rotation.y = 0.36;
     scene.add(xdpGroup);
 
-    // Stage 3: BPF Hash Maps (3x3 lime/cyan cube grid) vs iptables bars (congested violet walls)
-    const bpfMapGroup = new THREE.Group();
-    bpfMapGroup.position.set(0, 0.35, 0);
-    const bpfCubeMat = new THREE.MeshStandardMaterial({
-      color: 0x84cc16,
-      emissive: 0x4d7c0f,
-      emissiveIntensity: 0.5,
-      metalness: 0.4,
-      roughness: 0.3,
-    });
-    for (let r = -1; r <= 1; r += 1) {
-      for (let c = -1; c <= 1; c += 1) {
-        const cube = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.65, 0.65), bpfCubeMat);
-        cube.position.set(r * 0.9, 0.1 + ((r + c) % 2) * 0.35, c * 1.1);
-        cube.userData = { stageId: "bpf_maps" };
-        bpfMapGroup.add(cube);
-        clickableMeshes.push(cube);
-      }
-    }
-    scene.add(bpfMapGroup);
+    const xdpFlange = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.28, 5.9), titaniumMat);
+    xdpFlange.position.set(0, 0.14, 0);
+    xdpFlange.castShadow = true;
+    xdpFlange.receiveShadow = true;
+    tagPickable(xdpFlange, "xdp_prism");
+    xdpGroup.add(xdpFlange);
 
-    const iptablesGroup = new THREE.Group();
-    iptablesGroup.position.set(0, 0.35, 0);
-    const iptWallMat = new THREE.MeshStandardMaterial({
-      color: 0xa855f7,
-      emissive: 0x7e22ce,
-      emissiveIntensity: 0.55,
-      transparent: true,
-      opacity: 0.72,
-    });
-    for (let i = -2; i <= 2; i += 1) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 2.5, 4.4), iptWallMat);
-      bar.position.set(i * 0.62, 0.15, 0);
-      bar.userData = { stageId: "bpf_maps" };
-      iptablesGroup.add(bar);
-      clickableMeshes.push(bar);
-    }
-    scene.add(iptablesGroup);
+    for (const zSign of [-1, 1]) {
+      const stanchion = new THREE.Mesh(new THREE.BoxGeometry(0.54, 3.1, 0.54), carbonMat);
+      stanchion.position.set(0, 1.72, zSign * 2.55);
+      stanchion.castShadow = true;
+      tagPickable(stanchion, "xdp_prism");
+      xdpGroup.add(stanchion);
 
-    // Stage 4: Sockmap Fastpath (straight glowing cyan/lime rails) vs Envoy Sidecar Detour Loop (elevated violet proxy)
+      const clampCap = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.24, 0.68), copperMat);
+      clampCap.position.set(0, 3.3, zSign * 2.55);
+      xdpGroup.add(clampCap);
+    }
+
+    const xdpTopBeam = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.32, 5.65), titaniumMat);
+    xdpTopBeam.position.set(0, 3.3, 0);
+    xdpTopBeam.castShadow = true;
+    tagPickable(xdpTopBeam, "xdp_prism");
+    xdpGroup.add(xdpTopBeam);
+
+    const prismShape = buildOctagonShape(2.15);
+    const prismGeo = new THREE.ExtrudeGeometry(prismShape, {
+      depth: 0.28,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.08,
+      bevelSegments: 2,
+    });
+    prismGeo.center();
+    prismGeo.rotateY(Math.PI / 2);
+    const xdpPrismMesh = new THREE.Mesh(prismGeo, xdpPrismShaderMat);
+    xdpPrismMesh.position.set(0, 1.85, 0);
+    xdpPrismMesh.scale.set(1.0, 0.82, 1.08);
+    tagPickable(xdpPrismMesh, "xdp_prism");
+    xdpGroup.add(xdpPrismMesh);
+
+    const dropBasin = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.24, 5.4), obsidianMat);
+    dropBasin.position.set(-1.15, 0.1, 0);
+    dropBasin.receiveShadow = true;
+    xdpGroup.add(dropBasin);
+
+    const dropFinGeo = new THREE.BoxGeometry(1.18, 0.28, 0.09);
+    const dropFinInst = new THREE.InstancedMesh(dropFinGeo, copperMat, 12);
+    for (let i = 0; i < 12; i += 1) {
+      tmpObj.position.set(-1.15, 0.28, -2.2 + i * 0.4);
+      tmpObj.rotation.set(0, 0, 0);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      dropFinInst.setMatrixAt(i, tmpObj.matrix);
+    }
+    dropFinInst.instanceMatrix.needsUpdate = true;
+    xdpGroup.add(dropFinInst);
+
+    // STAGE 3A: Elevated Machined Copper eBPF Sockmap Bridge + BPF Map Silicon Die
     const sockmapGroup = new THREE.Group();
-    const fastpathMat = new THREE.MeshStandardMaterial({
-      color: 0x06b6d4,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 0.65,
-      transparent: true,
-      opacity: 0.78,
-    });
-    [-1.4, 0, 1.4].forEach((zOff) => {
-      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 19.5, 10), fastpathMat);
-      tube.rotation.z = Math.PI / 2;
-      tube.position.set(0.2, 0.25, zOff);
-      tube.userData = { stageId: "datapath" };
-      sockmapGroup.add(tube);
-    });
     scene.add(sockmapGroup);
 
-    const sidecarDetourGroup = new THREE.Group();
-    const envoyBoxMat = new THREE.MeshStandardMaterial({
-      color: 0xa855f7,
-      emissive: 0x9333ea,
-      emissiveIntensity: 0.7,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const envoyProxyNode = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.35, 4.2), envoyBoxMat);
-    envoyProxyNode.position.set(5.5, 3.6, 0);
-    envoyProxyNode.userData = { stageId: "datapath" };
-    sidecarDetourGroup.add(envoyProxyNode);
-    clickableMeshes.push(envoyProxyNode);
+    const pierPositions: Array<[number, number]> = [
+      [-1.85, -2.85],
+      [-1.85, 2.85],
+      [5.75, -2.85],
+      [5.75, 2.85],
+    ];
+    for (const [px, pz] of pierPositions) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.62, 2.35, 0.62), titaniumMat);
+      pier.position.set(px, 0.42, pz);
+      pier.castShadow = true;
+      tagPickable(pier, "sockmap_bridge");
+      sockmapGroup.add(pier);
 
-    const detourCurve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(1.5, 0.25, 0),
-      new THREE.Vector3(3.2, 3.6, 0),
-      new THREE.Vector3(5.5, 3.6, 0),
-      new THREE.Vector3(7.8, 3.6, 0),
-      new THREE.Vector3(9.4, 0.25, 0),
-    ]);
-    const detourTubeGeo = new THREE.TubeGeometry(detourCurve, 44, 0.11, 10, false);
-    const detourTubeMat = new THREE.MeshStandardMaterial({
-      color: 0xa855f7,
-      emissive: 0xa855f7,
-      emissiveIntensity: 0.65,
-      transparent: true,
-      opacity: 0.75,
-    });
-    sidecarDetourGroup.add(new THREE.Mesh(detourTubeGeo, detourTubeMat));
-    scene.add(sidecarDetourGroup);
+      const flange = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.2, 0.88), copperMat);
+      flange.position.set(px, -0.66, pz);
+      sockmapGroup.add(flange);
+    }
 
-    // Stage 5: Kubernetes Pod Mesh (6 pods in 2x3 rack)
-    const podMeshes: THREE.Mesh[] = [];
-    const podMats: THREE.MeshStandardMaterial[] = [];
-    const podGeo = new THREE.BoxGeometry(1.15, 1.15, 1.15);
+    for (const zPos of [-1.85, 1.85]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.26, 0.34), copperMat);
+      rail.position.set(1.95, 1.56, zPos);
+      rail.castShadow = true;
+      tagPickable(rail, "sockmap_bridge");
+      sockmapGroup.add(rail);
+    }
+    const bridgeDeck = new THREE.Mesh(new THREE.BoxGeometry(8.2, 0.14, 3.3), carbonMat);
+    bridgeDeck.position.set(1.95, 1.46, 0);
+    bridgeDeck.castShadow = true;
+    bridgeDeck.receiveShadow = true;
+    tagPickable(bridgeDeck, "sockmap_bridge");
+    sockmapGroup.add(bridgeDeck);
+
+    for (const zLane of [-1.15, 0, 1.15]) {
+      const busCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-7.0, 0.62, zLane),
+        new THREE.Vector3(-3.0, 1.42, zLane),
+        new THREE.Vector3(1.95, 1.72, zLane),
+        new THREE.Vector3(6.2, 1.48, zLane),
+        new THREE.Vector3(7.55, 0.95, zLane),
+      ]);
+      const conduit = new THREE.Mesh(
+        new THREE.TubeGeometry(busCurve, 84, 0.125, 18, false),
+        sockmapBeamMat,
+      );
+      tagPickable(conduit, "sockmap_bridge");
+      sockmapGroup.add(conduit);
+    }
+
+    const bpfDieGroup = new THREE.Group();
+    bpfDieGroup.position.set(1.95, 1.58, 0);
+    sockmapGroup.add(bpfDieGroup);
+
+    const dieSubstrate = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.24, 2.4), obsidianMat);
+    dieSubstrate.position.y = 0.12;
+    dieSubstrate.castShadow = true;
+    tagPickable(dieSubstrate, "sockmap_bridge");
+    bpfDieGroup.add(dieSubstrate);
+
+    const dieSpreader = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.18, 1.75), goldMat);
+    dieSpreader.position.y = 0.32;
+    dieSpreader.castShadow = true;
+    tagPickable(dieSpreader, "sockmap_bridge");
+    bpfDieGroup.add(dieSpreader);
+
+    const bpfHoloDisc = new THREE.Mesh(new THREE.PlaneGeometry(2.35, 2.35), bpfRingBufMat);
+    bpfHoloDisc.rotation.x = -Math.PI / 2;
+    bpfHoloDisc.position.y = 0.56;
+    bpfDieGroup.add(bpfHoloDisc);
+
+    // STAGE 3B: Sunken Legacy iptables & Istio Sidecar Spiral Labyrinth
+    const legacyGroup = new THREE.Group();
+    scene.add(legacyGroup);
+
+    const baffleMat = new THREE.MeshStandardMaterial({
+      color: 0x3b245e,
+      emissive: 0x7c3aed,
+      emissiveIntensity: 0.22,
+      roughness: 0.35,
+      metalness: 0.58,
+    });
+    const baffleGeo = new THREE.BoxGeometry(0.18, 0.92, 2.25);
+    const baffleInst = new THREE.InstancedMesh(baffleGeo, baffleMat, 6);
+    for (let i = 0; i < 6; i += 1) {
+      const bx = -1.15 + i * 0.72;
+      const bz = i % 2 === 0 ? -0.95 : 0.95;
+      tmpObj.position.set(bx, -0.78, bz);
+      tmpObj.rotation.set(0, 0, 0);
+      tmpObj.scale.set(1, 1, 1);
+      tmpObj.updateMatrix();
+      baffleInst.setMatrixAt(i, tmpObj.matrix);
+    }
+    baffleInst.instanceMatrix.needsUpdate = true;
+    tagPickable(baffleInst, "legacy_labyrinth");
+    legacyGroup.add(baffleInst);
+
+    const envoyProfile = [
+      new THREE.Vector2(0.0, 0.0),
+      new THREE.Vector2(0.62, 0.0),
+      new THREE.Vector2(0.68, 0.14),
+      new THREE.Vector2(0.56, 0.28),
+      new THREE.Vector2(0.68, 0.42),
+      new THREE.Vector2(0.56, 0.56),
+      new THREE.Vector2(0.68, 0.7),
+      new THREE.Vector2(0.58, 0.94),
+      new THREE.Vector2(0.46, 1.05),
+      new THREE.Vector2(0.0, 1.05),
+    ];
+    const envoyGeo = new THREE.LatheGeometry(envoyProfile, 64);
+    const envoyMat = new THREE.MeshStandardMaterial({
+      color: 0x261a3b,
+      emissive: 0x8b5cf6,
+      emissiveIntensity: 0.24,
+      roughness: 0.3,
+      metalness: 0.72,
+    });
+    const envoyCanisters: THREE.Mesh[] = [];
+    for (const zSide of [-1.25, 1.25]) {
+      const can = new THREE.Mesh(envoyGeo, envoyMat);
+      can.position.set(4.15, -1.24, zSide);
+      can.castShadow = true;
+      tagPickable(can, "legacy_labyrinth");
+      legacyGroup.add(can);
+      envoyCanisters.push(can);
+    }
+
+    const spiralPts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 48; i += 1) {
+      const u = i / 48;
+      const x = -1.75 + u * 7.3;
+      const turns = u * Math.PI * 5.0;
+      const z = Math.sin(turns) * 1.48;
+      const y = -0.68 + Math.cos(turns) * 0.28 + Math.sin(u * Math.PI) * 0.34;
+      spiralPts.push(new THREE.Vector3(x, y, z));
+    }
+    const spiralCurve = new THREE.CatmullRomCurve3(spiralPts);
+    const spiralMesh = new THREE.Mesh(
+      new THREE.TubeGeometry(spiralCurve, 128, 0.1, 18, false),
+      sidecarSpiralBeamMat,
+    );
+    tagPickable(spiralMesh, "legacy_labyrinth");
+    legacyGroup.add(spiralMesh);
+
+    // STAGE 4 (X = +8.85): Brushed-Steel K8s Pod Socket Terminal Rack (2x3)
+    const podGroup = new THREE.Group();
+    podGroup.position.set(8.85, -0.74, 0);
+    scene.add(podGroup);
+
+    const rackManifold = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.34, 8.2), titaniumMat);
+    rackManifold.position.set(0, 0.17, 0);
+    rackManifold.castShadow = true;
+    rackManifold.receiveShadow = true;
+    tagPickable(rackManifold, "pod_terminals");
+    podGroup.add(rackManifold);
+
+    const busbarSpine = new THREE.Mesh(new THREE.BoxGeometry(0.28, 2.65, 7.6), copperMat);
+    busbarSpine.position.set(-1.75, 1.48, 0);
+    busbarSpine.castShadow = true;
+    podGroup.add(busbarSpine);
+
+    const podShape = buildRoundedRectShape(1.52, 1.95, 0.18);
+    const podChassisGeo = new THREE.ExtrudeGeometry(podShape, {
+      depth: 1.05,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.08,
+      bevelSegments: 4,
+    });
+    podChassisGeo.rotateX(Math.PI / 2);
+    applyWorldBoxUvs(podChassisGeo, 1.8);
+
+    const podLedMat = new THREE.MeshStandardMaterial({
+      color: 0x84cc16,
+      emissive: 0x84cc16,
+      emissiveIntensity: 1.35,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+    const podCapGeo = new THREE.BoxGeometry(1.24, 0.12, 1.62);
+    const podLedGeo = new THREE.BoxGeometry(1.58, 0.14, 0.24);
+    const podChassisInst = new THREE.InstancedMesh(podChassisGeo, carbonMat, 6);
+    const podCapInst = new THREE.InstancedMesh(podCapGeo, titaniumMat, 6);
+    const podLedInst = new THREE.InstancedMesh(podLedGeo, podLedMat, 6);
+
+    let podIdx = 0;
     for (let row = 0; row < 2; row += 1) {
       for (let col = -1; col <= 1; col += 1) {
-        const pMat = new THREE.MeshStandardMaterial({
-          color: 0x162233,
-          emissive: 0x06b6d4,
-          emissiveIntensity: 0.45,
-          metalness: 0.3,
-          roughness: 0.35,
-        });
-        const pod = new THREE.Mesh(podGeo, pMat);
-        pod.position.set(10.5 + row * 1.45, -0.45 + row * 1.45, col * 1.75);
-        pod.userData = { stageId: "k8s_pods" };
-        scene.add(pod);
-        clickableMeshes.push(pod);
-        podMeshes.push(pod);
-        podMats.push(pMat);
+        const px = -0.55 + row * 1.65;
+        const py = 1.42 + row * 0.92;
+        const pz = col * 2.45;
+
+        tmpObj.position.set(px, py, pz);
+        tmpObj.rotation.set(0, 0, 0);
+        tmpObj.scale.set(1, 1, 1);
+        tmpObj.updateMatrix();
+        podChassisInst.setMatrixAt(podIdx, tmpObj.matrix);
+
+        tmpObj.position.set(px, py + 0.12, pz);
+        tmpObj.updateMatrix();
+        podCapInst.setMatrixAt(podIdx, tmpObj.matrix);
+
+        tmpObj.position.set(px, py - 0.12, pz + 0.96);
+        tmpObj.updateMatrix();
+        podLedInst.setMatrixAt(podIdx, tmpObj.matrix);
+        podIdx += 1;
       }
     }
+    podChassisInst.instanceMatrix.needsUpdate = true;
+    podCapInst.instanceMatrix.needsUpdate = true;
+    podLedInst.instanceMatrix.needsUpdate = true;
+    podChassisInst.castShadow = true;
+    podChassisInst.receiveShadow = true;
+    tagPickable(podChassisInst, "pod_terminals");
+    tagPickable(podLedInst, "pod_terminals");
+    podGroup.add(podChassisInst);
+    podGroup.add(podCapInst);
+    podGroup.add(podLedInst);
 
-    // Animated Packet Pools (Legitimate Cyan/Lime + Attack Crimson)
-    const packets: PacketState[] = [];
-    const legitGeo = new THREE.SphereGeometry(0.18, 10, 10);
-    const attackGeo = new THREE.OctahedronGeometry(0.22, 0);
-
-    const legitMat = new THREE.MeshBasicMaterial({ color: 0x06b6d4 });
-    const legitLimeMat = new THREE.MeshBasicMaterial({ color: 0x84cc16 });
-    const attackMat = new THREE.MeshBasicMaterial({ color: 0xf43f5e });
-
-    const lanes = [-1.4, 0, 1.4];
-    for (let i = 0; i < 36; i += 1) {
-      const m = new THREE.Mesh(legitGeo, i % 2 === 0 ? legitMat : legitLimeMat);
-      scene.add(m);
-      packets.push({
-        mesh: m,
-        isAttack: false,
-        progress: (i / 36) % 1,
-        speed: 0.24 + (i % 5) * 0.025,
-        laneZ: lanes[i % lanes.length],
-        phase: i * 0.7,
-        deflected: false,
-        deflectTime: 0,
-        deflectVel: new THREE.Vector3(),
-      });
+    const louverGeo = new THREE.BoxGeometry(0.08, 0.16, 1.35);
+    const louverInst = new THREE.InstancedMesh(louverGeo, goldMat, 36);
+    let lIdx = 0;
+    for (let row = 0; row < 2; row += 1) {
+      for (let col = -1; col <= 1; col += 1) {
+        const px = -0.55 + row * 1.65;
+        const py = 1.58 + row * 0.92;
+        const pz = col * 2.45;
+        for (let k = 0; k < 6; k += 1) {
+          tmpObj.position.set(px - 0.5 + k * 0.2, py, pz);
+          tmpObj.rotation.set(0, 0, 0);
+          tmpObj.scale.set(1, 1, 1);
+          tmpObj.updateMatrix();
+          louverInst.setMatrixAt(lIdx++, tmpObj.matrix);
+        }
+      }
     }
+    louverInst.instanceMatrix.needsUpdate = true;
+    podGroup.add(louverInst);
 
-    for (let i = 0; i < 72; i += 1) {
-      const m = new THREE.Mesh(attackGeo, attackMat);
-      scene.add(m);
-      packets.push({
-        mesh: m,
-        isAttack: true,
-        progress: (i / 72) % 1,
-        speed: 0.34 + (i % 7) * 0.035,
-        laneZ: (Math.sin(i * 1.7) * 1.85),
-        phase: i * 1.13,
-        deflected: false,
-        deflectTime: 0,
-        deflectVel: new THREE.Vector3(),
-      });
-    }
+    // 8. Instanced Optical Packet Streams (2 InstancedMeshes -> 2 DrawCalls)
+    const LEGIT_COUNT = 72;
+    const ATTACK_COUNT = 110;
+    const legitGeo = new THREE.OctahedronGeometry(0.16, 1);
+    const legitMat = new THREE.MeshStandardMaterial({
+      color: 0xa3e635,
+      emissive: 0x84cc16,
+      emissiveIntensity: 1.45,
+      roughness: 0.18,
+      metalness: 0.25,
+    });
+    const legitInst = new THREE.InstancedMesh(legitGeo, legitMat, LEGIT_COUNT);
+    scene.add(legitInst);
 
-    // Pointer drag orbit + click raycasting
+    const attackGeo = new THREE.OctahedronGeometry(0.18, 0);
+    const attackMat = new THREE.MeshStandardMaterial({
+      color: 0xf43f5e,
+      emissive: 0xe11d48,
+      emissiveIntensity: 1.65,
+      roughness: 0.22,
+      metalness: 0.2,
+    });
+    const attackInst = new THREE.InstancedMesh(attackGeo, attackMat, ATTACK_COUNT);
+    scene.add(attackInst);
+
+    const lanes = [-1.15, 0.0, 1.15];
+    const legitPackets: PacketUnit[] = Array.from({ length: LEGIT_COUNT }, (_, i) => ({
+      isAttack: false,
+      progress: i / LEGIT_COUNT,
+      speed: 0.26 + (i % 5) * 0.025,
+      laneZ: lanes[i % 3],
+      phase: i * 0.67,
+      deflected: false,
+      deflectTime: 0,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+    }));
+
+    const attackPackets: PacketUnit[] = Array.from({ length: ATTACK_COUNT }, (_, i) => ({
+      isAttack: true,
+      progress: i / ATTACK_COUNT,
+      speed: 0.36 + (i % 7) * 0.032,
+      laneZ: Math.sin(i * 1.93) * 1.95,
+      phase: i * 1.17,
+      deflected: false,
+      deflectTime: 0,
+      pos: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+    }));
+
+    // 9. Lighting Sync (Dirty-Checked PMREM + Shadows)
+    let appliedLighting: StudioLightingPreset | null = null;
+    const applyLightingPreset = (preset: StudioLightingPreset) => {
+      if (appliedLighting === preset) return;
+      appliedLighting = preset;
+
+      if (preset === "noon") {
+        noonPmrem.applyToScene(scene, 1.25);
+        runtime.renderer.toneMappingExposure = 1.18;
+        keyLight.color.setHex(0xffffff);
+        keyLight.intensity = 3.35;
+        keyLight.position.set(12, 22, 14);
+        rimLight.color.setHex(0xbfe2ff);
+        rimLight.intensity = 1.45;
+        hemiLight.color.setHex(0xeef6ff);
+        hemiLight.groundColor.setHex(0x7c8a9b);
+        hemiLight.intensity = 1.38;
+        benchSurfaceMat.color.setHex(0x4f5f73);
+        (chamberMat.uniforms.uZenith.value as THREE.Color).set("#9ab3cf");
+        (chamberMat.uniforms.uHorizon.value as THREE.Color).set("#d5e2ef");
+        (chamberMat.uniforms.uFloor.value as THREE.Color).set("#5a6a7d");
+        (chamberMat.uniforms.uAccentBand.value as THREE.Color).set("#ffffff");
+        chamberMat.uniforms.uBandStrength.value = 0.55;
+        cutawayTrenchMat.uniforms.uAmbientBoost.value = 0.72;
+      } else if (preset === "dusk") {
+        duskPmrem.applyToScene(scene, 1.08);
+        runtime.renderer.toneMappingExposure = 1.1;
+        keyLight.color.setHex(0xffcdb8);
+        keyLight.intensity = 2.45;
+        keyLight.position.set(11, 16, 12);
+        rimLight.color.setHex(0xfb7185);
+        rimLight.intensity = 1.85;
+        hemiLight.color.setHex(0xd6748c);
+        hemiLight.groundColor.setHex(0x1e1019);
+        hemiLight.intensity = 0.8;
+        benchSurfaceMat.color.setHex(0x160a10);
+        (chamberMat.uniforms.uZenith.value as THREE.Color).set("#180710");
+        (chamberMat.uniforms.uHorizon.value as THREE.Color).set("#3b1524");
+        (chamberMat.uniforms.uFloor.value as THREE.Color).set("#14090e");
+        (chamberMat.uniforms.uAccentBand.value as THREE.Color).set("#f43f5e");
+        chamberMat.uniforms.uBandStrength.value = 0.92;
+        cutawayTrenchMat.uniforms.uAmbientBoost.value = 0.25;
+      } else {
+        obsidianPmrem.applyToScene(scene, 1.08);
+        runtime.renderer.toneMappingExposure = 1.12;
+        keyLight.color.setHex(0xe6f4ff);
+        keyLight.intensity = 2.65;
+        keyLight.position.set(10, 18, 13);
+        rimLight.color.setHex(0xf59e0b);
+        rimLight.intensity = 1.38;
+        hemiLight.color.setHex(0x8bbde0);
+        hemiLight.groundColor.setHex(0x162030);
+        hemiLight.intensity = 0.9;
+        benchSurfaceMat.color.setHex(0x0b111b);
+        (chamberMat.uniforms.uZenith.value as THREE.Color).set("#070c14");
+        (chamberMat.uniforms.uHorizon.value as THREE.Color).set("#162338");
+        (chamberMat.uniforms.uFloor.value as THREE.Color).set("#090f18");
+        (chamberMat.uniforms.uAccentBand.value as THREE.Color).set("#2f8564");
+        chamberMat.uniforms.uBandStrength.value = 0.78;
+        cutawayTrenchMat.uniforms.uAmbientBoost.value = 0.25;
+      }
+      runtime.invalidateShadows();
+    };
+
+    applyLightingPreset(livePropsRef.current.lightingPreset);
+
+    // 10. Orbit, Modifier-Only Wheel Zoom (Rule 12!) & Raycast Hover/Click
     let isDragging = false;
     let dragDistance = 0;
     let prevX = 0;
     let prevY = 0;
-    let orbitYawOffset = 0;
-    let orbitPitchOffset = 0;
+    let orbitYaw = 0;
+    let orbitPitch = 0;
     let zoomScale = 1.0;
+    let lastHoverTimeMs = 0;
 
-    const raycaster = new THREE.Raycaster();
-    const pointer = new THREE.Vector2();
+    const calloutMgr = new HoverCalloutManager();
+    const pointerNdc = new THREE.Vector2();
+    const hoverRaycaster = new THREE.Raycaster();
+
+    const updateHoveredPinProjection = () => {
+      const hid = hoveredIdRef.current;
+      if (!hid) {
+        setHoveredPin((prev) => (prev !== null ? null : prev));
+        return;
+      }
+      const rect = runtime.renderer.domElement.getBoundingClientRect();
+      const pin = calloutMgr.projectSingleHover(
+        anchorsRef.current[hid],
+        camera,
+        rect.width || 960,
+        rect.height || 620,
+      );
+      setHoveredPin(pin);
+    };
+
+    const pickAtClient = (clientX: number, clientY: number): PickableHardwareId | null => {
+      const rect = runtime.renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      hoverRaycaster.setFromCamera(pointerNdc, camera);
+      const hits = hoverRaycaster.intersectObjects(clickableTargets, false);
+      if (hits.length > 0 && typeof hits[0].object.userData?.hardwareId === "string") {
+        return hits[0].object.userData.hardwareId as PickableHardwareId;
+      }
+      return null;
+    };
 
     const onPointerDown = (ev: PointerEvent) => {
       isDragging = true;
@@ -437,520 +1280,449 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       prevX = ev.clientX;
       prevY = ev.clientY;
     };
+
     const onPointerMove = (ev: PointerEvent) => {
-      if (!isDragging) return;
-      const dx = ev.clientX - prevX;
-      const dy = ev.clientY - prevY;
-      dragDistance += Math.abs(dx) + Math.abs(dy);
-      orbitYawOffset = Math.max(-0.9, Math.min(0.9, orbitYawOffset - dx * 0.0045));
-      orbitPitchOffset = Math.max(-0.4, Math.min(0.55, orbitPitchOffset + dy * 0.0035));
-      prevX = ev.clientX;
-      prevY = ev.clientY;
+      if (isDragging) {
+        const dx = ev.clientX - prevX;
+        const dy = ev.clientY - prevY;
+        dragDistance += Math.abs(dx) + Math.abs(dy);
+        orbitYaw = Math.max(-1.05, Math.min(1.05, orbitYaw - dx * 0.0045));
+        orbitPitch = Math.max(-0.42, Math.min(0.55, orbitPitch + dy * 0.0036));
+        prevX = ev.clientX;
+        prevY = ev.clientY;
+        return;
+      }
+      const now = performance.now();
+      if (now - lastHoverTimeMs < 65) return;
+      lastHoverTimeMs = now;
+      const hit = pickAtClient(ev.clientX, ev.clientY);
+      if (hit !== hoveredIdRef.current) {
+        hoveredIdRef.current = hit;
+        runtime.renderer.domElement.style.cursor = hit ? "pointer" : "grab";
+        updateHoveredPinProjection();
+      }
     };
+
     const onPointerUp = (ev: PointerEvent) => {
       if (isDragging && dragDistance < 6) {
-        const rect = renderer.domElement.getBoundingClientRect();
-        pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-        pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
-        raycaster.setFromCamera(pointer, camera);
-        const hits = raycaster.intersectObjects(clickableMeshes, false);
-        if (hits.length > 0 && typeof hits[0].object.userData?.stageId === "string") {
-          setSelectedStageId(hits[0].object.userData.stageId as string);
+        const hit = pickAtClient(ev.clientX, ev.clientY);
+        if (hit) {
+          onPickHardware(hit);
         }
       }
       isDragging = false;
     };
-    const onWheel = (ev: WheelEvent) => {
-      ev.preventDefault();
-      zoomScale = Math.max(0.62, Math.min(1.45, zoomScale + ev.deltaY * 0.0006));
+
+    const onPointerLeave = () => {
+      if (hoveredIdRef.current !== null) {
+        hoveredIdRef.current = null;
+        setHoveredPin(null);
+      }
     };
 
-    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    // RULE 12: Bare wheel scrolls page natively (ZERO preventDefault).
+    // Zoom camera ONLY when Ctrl/Meta/Alt modifier is held.
+    const onWheel = (ev: WheelEvent) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+        ev.preventDefault();
+        zoomScale = Math.max(0.62, Math.min(1.42, zoomScale + ev.deltaY * 0.0007));
+      }
+    };
+
+    const domEl = runtime.renderer.domElement;
+    domEl.addEventListener("pointerdown", onPointerDown);
+    domEl.addEventListener("pointerleave", onPointerLeave);
+    domEl.addEventListener("wheel", onWheel, { passive: false });
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
-    renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
 
-    const onResize = () => {
-      if (!container) return;
-      const w = container.clientWidth || 880;
-      const h = container.clientHeight || 495;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
-    };
-    window.addEventListener("resize", onResize);
-    const resizeObs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
-    resizeObs?.observe(container);
-
-    let rafId = 0;
-    let lastFrameTime = 0;
-    let simElapsed = 0;
-    let isTabVisible = typeof document !== "undefined" ? !document.hidden : true;
-    let isInViewport = true;
-    const fpsTracker = new FpsTelemetryAccumulator(500);
-    const reducedMotionMq =
-      typeof window !== "undefined" && typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-reduced-motion: reduce)")
-        : null;
-    let prefersReduced = reducedMotionMq?.matches ?? false;
-
-    const baseVec = new THREE.Vector3();
-    const targetPos = new THREE.Vector3();
-    const targetLook = new THREE.Vector3();
-
-    const setFpsLabel = (text: string) => {
-      if (fpsPillRef.current && fpsPillRef.current.textContent !== text) {
-        fpsPillRef.current.textContent = text;
-      }
+    const computeCameraGoal = (
+      preset: CameraPreset,
+      outPos: THREE.Vector3,
+      outLook: THREE.Vector3,
+    ) => {
+      const cfg = CAMERA_POSES[preset];
+      outPos.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]).multiplyScalar(zoomScale);
+      const cy = Math.cos(orbitYaw);
+      const sy = Math.sin(orbitYaw);
+      const rx = outPos.x * cy - outPos.z * sy;
+      const rz = outPos.x * sy + outPos.z * cy;
+      outPos.set(rx, Math.max(1.8, outPos.y + orbitPitch * 8.0), rz);
+      outLook.set(cfg.look[0], cfg.look[1], cfg.look[2]);
     };
 
-    const shouldRun = () => isTabVisible && isInViewport && !liveStateRef.current.isPaused;
-
-    const stopLoop = () => {
-      if (rafId !== 0) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-      lastFrameTime = 0;
-      fpsTracker.reset(0);
-      setFpsLabel(liveStateRef.current.isPaused ? "PAUSED | 0.0 ms" : "IDLE | 0.0 ms");
+    snapCameraRef.current = (preset: CameraPreset) => {
+      orbitYaw = 0;
+      orbitPitch = 0;
+      const gp = runtime.scratch.vec3A;
+      const gl = runtime.scratch.vec3B;
+      computeCameraGoal(preset, gp, gl);
+      camera.position.lerp(gp, isSw ? 0.85 : 0.35);
+      currentLook.lerp(gl, isSw ? 0.85 : 0.35);
+      camera.lookAt(currentLook);
+      cutawayTrenchMat.uniforms.uCutEnabled.value =
+        preset === "xdp_cutaway" || preset === "sockmap_macro" ? 1.0 : 0.0;
+      runtime.invalidateShadows();
     };
 
-    const animate = (now: number) => {
-      if (!shouldRun()) {
-        stopLoop();
-        return;
+    applyZoomRef.current = (dir: number) => {
+      zoomScale = Math.max(0.62, Math.min(1.42, zoomScale + dir * 0.14));
+      if (livePropsRef.current.isPaused) {
+        runtime.renderImmediate();
       }
-      rafId = requestAnimationFrame(animate);
-      const dt = lastFrameTime > 0 ? Math.min(clampFrameDelta(now, lastFrameTime, 0.05), 0.05) : 0;
-      lastFrameTime = now;
+    };
 
-      const sample = fpsTracker.recordFrame(now);
-      if (sample) {
-        setFpsLabel(prefersReduced ? `REDUCED | ${sample.frameMs.toFixed(1)} ms` : sample.label);
+    resetOrbitRef.current = () => {
+      orbitYaw = 0;
+      orbitPitch = 0;
+      zoomScale = 1.0;
+      const gp = runtime.scratch.vec3A;
+      const gl = runtime.scratch.vec3B;
+      computeCameraGoal("hero", gp, gl);
+      camera.position.copy(gp);
+      currentLook.copy(gl);
+      camera.lookAt(currentLook);
+      runtime.invalidateShadows();
+      if (livePropsRef.current.isPaused) {
+        runtime.renderImmediate();
       }
+    };
 
-      const simDt = prefersReduced ? 0 : dt;
-      simElapsed += simDt;
-      const elapsed = simElapsed;
-      const { mode: curMode, attackPpsMillions: curPps, floodActive: curFlood, cameraPreset: curPreset } =
-        liveStateRef.current;
+    syncSceneRef.current = () => {
+      applyLightingPreset(livePropsRef.current.lightingPreset);
+      if (hoveredIdRef.current) {
+        updateHoveredPinProjection();
+      }
+      if (livePropsRef.current.isPaused) {
+        runtime.renderImmediate();
+      }
+    };
 
-      const isEbpf = curMode === "ebpf_sockmap";
-      const activeAttackCount = curFlood ? Math.min(72, Math.max(12, Math.round((curPps / 40) * 72))) : 0;
+    // 11. Zero-Allocation Frame Loop
+    const instDummy = new THREE.Object3D();
+    const goalPos = new THREE.Vector3();
+    const goalLook = new THREE.Vector3();
+    let packetsDroppedAccum = 0;
 
-      // Smooth frame-rate independent exponential camera transition + orbit offset
-      const targetCfg = CAMERA_TARGETS[curPreset];
-      baseVec.set(...targetCfg.pos).multiplyScalar(zoomScale);
-      const cosY = Math.cos(orbitYawOffset);
-      const sinY = Math.sin(orbitYawOffset);
-      const rotX = baseVec.x * cosY - baseVec.z * sinY;
-      const rotZ = baseVec.x * sinY + baseVec.z * cosY;
-      targetPos.set(rotX, Math.max(1.5, baseVec.y + orbitPitchOffset * 8), rotZ);
-      targetLook.set(...targetCfg.look);
+    runtime.start((dt, elapsedSec) => {
+      const st = livePropsRef.current;
+      const isEbpf = st.mode === "ebpf_sockmap";
+      applyLightingPreset(st.lightingPreset);
 
-      const camAlpha = dt > 0 ? expDampAlpha(5.2, dt) : 0.08;
-      camera.position.lerp(targetPos, camAlpha);
-      currentLook.lerp(targetLook, camAlpha);
+      computeCameraGoal(st.cameraPreset, goalPos, goalLook);
+      const camAlpha = dampFactor(isSw ? 12.0 : 6.5, Math.max(dt, 0.016));
+      camera.position.lerp(goalPos, camAlpha);
+      currentLook.lerp(goalLook, camAlpha);
       camera.lookAt(currentLook);
 
-      // Animate stage architecture
-      nicRing.rotation.x += simDt * (curFlood ? 2.6 : 0.9);
-      nicInner.rotation.x -= simDt * 1.4;
+      xdpPrismShaderMat.uniforms.uTime.value = elapsedSec;
+      xdpPrismShaderMat.uniforms.uActive.value = isEbpf ? 1.0 : 0.14;
+      xdpPrismShaderMat.uniforms.uFloodIntensity.value = st.floodActive
+        ? 0.45 + (st.attackPpsMillions / 40.0) * 0.95
+        : 0.12;
+      xdpPrismMesh.position.y = isEbpf ? 1.85 : 0.72;
+      xdpPrismMesh.scale.y = isEbpf ? 0.82 : 0.24;
 
-      shieldMesh.rotation.x = elapsed * 0.55;
-      shieldMat.opacity = isEbpf ? (curFlood ? 0.42 + Math.sin(elapsed * 14) * 0.14 : 0.3) : 0.06;
-      shieldMat.emissiveIntensity = isEbpf ? (curFlood ? 1.25 : 0.6) : 0.08;
-      shieldRimMat.opacity = isEbpf ? 0.95 : 0.18;
-      limePoint.intensity = isEbpf ? (curFlood ? 3.8 : 2.1) : 0.35;
+      sockmapBeamMat.uniforms.uTime.value = elapsedSec;
+      sockmapBeamMat.uniforms.uMode.value = isEbpf ? 0.0 : 1.0;
+      sockmapBeamMat.uniforms.uSpeed.value = isEbpf ? 2.0 : 0.45;
+      sockmapBeamMat.uniforms.uIntensity.value = isEbpf ? 1.2 : 0.22;
 
-      bpfMapGroup.visible = isEbpf;
-      iptablesGroup.visible = !isEbpf;
-      sockmapGroup.visible = isEbpf;
-      sidecarDetourGroup.visible = !isEbpf;
-      violetPoint.intensity = isEbpf ? 0.25 : 2.4;
+      nicFiberBeamMat.uniforms.uTime.value = elapsedSec;
+      nicFiberBeamMat.uniforms.uMode.value = st.floodActive ? 3.0 : 0.0;
+      nicFiberBeamMat.uniforms.uSpeed.value = st.floodActive ? 2.6 : 1.4;
+      nicFiberBeamMat.uniforms.uIntensity.value = st.floodActive ? 1.25 : 0.95;
 
-      if (isEbpf) {
-        bpfMapGroup.rotation.y = Math.sin(elapsed * 0.6) * 0.18;
+      sidecarSpiralBeamMat.uniforms.uTime.value = elapsedSec;
+      sidecarSpiralBeamMat.uniforms.uMode.value = !isEbpf && st.floodActive ? 3.0 : 2.0;
+      sidecarSpiralBeamMat.uniforms.uSpeed.value = isEbpf ? 0.25 : 1.15;
+      sidecarSpiralBeamMat.uniforms.uIntensity.value = isEbpf ? 0.18 : 1.2;
+
+      bpfRingBufMat.uniforms.uTime.value = elapsedSec;
+      bpfRingBufMat.uniforms.uIsEbpf.value = isEbpf ? 1.0 : 0.0;
+      bpfRingBufMat.uniforms.uLoadFactor.value = st.floodActive ? 0.95 : 0.35;
+
+      nicRingBufMat.uniforms.uTime.value = elapsedSec * 1.4;
+      nicRingBufMat.uniforms.uIsEbpf.value = isEbpf ? 1.0 : 0.2;
+      nicRingBufMat.uniforms.uLoadFactor.value = st.floodActive ? 0.9 : 0.25;
+
+      dmaRingCollar.rotation.x += dt * (st.floodActive ? 2.4 : 0.9);
+      baffleMat.emissiveIntensity = isEbpf ? 0.08 : st.floodActive ? 0.85 : 0.45;
+      envoyMat.emissiveIntensity = isEbpf ? 0.08 : st.floodActive ? 0.95 : 0.5;
+      envoyCanisters[0].position.y = -1.24 + (isEbpf ? 0 : Math.sin(elapsedSec * 4.2) * 0.06);
+      envoyCanisters[1].position.y = -1.24 + (isEbpf ? 0 : Math.cos(elapsedSec * 4.2) * 0.06);
+
+      if (!isEbpf && st.floodActive) {
+        podLedMat.color.setHex(0xf43f5e);
+        podLedMat.emissive.setHex(0xe11d48);
+        podLedMat.emissiveIntensity = 1.2 + 0.75 * Math.sin(elapsedSec * 9.0);
+      } else if (isEbpf) {
+        podLedMat.color.setHex(0x84cc16);
+        podLedMat.emissive.setHex(0x84cc16);
+        podLedMat.emissiveIntensity = 1.1 + 0.25 * Math.sin(elapsedSec * 2.5);
       } else {
-        envoyProxyNode.position.y = 3.6 + Math.sin(elapsed * 2.5) * 0.12;
+        podLedMat.color.setHex(0xa855f7);
+        podLedMat.emissive.setHex(0x9333ea);
+        podLedMat.emissiveIntensity = 0.95;
       }
 
-      // Pod health glow (cyan/lime in eBPF, crimson saturation flash in Sidecar under flood)
-      podMats.forEach((pm, idx) => {
-        if (!isEbpf && curFlood) {
-          const pulse = 0.6 + 0.4 * Math.sin(elapsed * 10 + idx);
-          pm.emissive.setHex(0xf43f5e);
-          pm.emissiveIntensity = 0.55 + pulse * 0.75;
-        } else if (isEbpf) {
-          pm.emissive.setHex(0x84cc16);
-          pm.emissiveIntensity = 0.45 + 0.15 * Math.sin(elapsed * 2.2 + idx);
-        } else {
-          pm.emissive.setHex(0xa855f7);
-          pm.emissiveIntensity = 0.45;
+      const legitSpeedScale = isEbpf ? 1.3 : st.floodActive ? 0.28 : 0.52;
+      for (let i = 0; i < LEGIT_COUNT; i += 1) {
+        const p = legitPackets[i];
+        p.progress += dt * p.speed * legitSpeedScale;
+        if (p.progress > 1.0) p.progress -= 1.0;
+
+        const x = -7.0 + p.progress * 14.8;
+        let y = 0.72;
+        let z = p.laneZ;
+        if (isEbpf) {
+          const bridgeT = Math.max(0, Math.min(1, (x + 5.0) / 11.8));
+          y = 0.72 + Math.sin(bridgeT * Math.PI) * 1.12;
+        } else if (x > -1.75 && x < 5.55) {
+          const u = (x + 1.75) / 7.3;
+          const turns = u * Math.PI * 5.0;
+          z = Math.sin(turns) * 1.48;
+          y = -0.64 + Math.cos(turns) * 0.28 + Math.sin(u * Math.PI) * 0.34;
         }
-      });
+        instDummy.position.set(x, y, z);
+        instDummy.rotation.set(0, elapsedSec * 3.0 + p.phase, 0);
+        instDummy.scale.set(1.35, 0.72, 0.72);
+        instDummy.updateMatrix();
+        legitInst.setMatrixAt(i, instDummy.matrix);
+      }
+      legitInst.instanceMatrix.needsUpdate = true;
 
-      // Animate packets
-      let attackSeen = 0;
-      for (const pkt of packets) {
-        if (pkt.isAttack) {
-          attackSeen += 1;
-          if (attackSeen > activeAttackCount) {
-            pkt.mesh.visible = false;
-            continue;
+      const activeAttacks = st.floodActive
+        ? Math.min(ATTACK_COUNT, Math.max(18, Math.round((st.attackPpsMillions / 40.0) * ATTACK_COUNT)))
+        : 0;
+      const floodSpeedMult = 1.0 + (st.attackPpsMillions / 40.0) * 0.95;
+
+      for (let i = 0; i < ATTACK_COUNT; i += 1) {
+        const p = attackPackets[i];
+        if (i >= activeAttacks) {
+          instDummy.position.set(0, -40, 0);
+          instDummy.scale.setScalar(0.001);
+          instDummy.updateMatrix();
+          attackInst.setMatrixAt(i, instDummy.matrix);
+          continue;
+        }
+
+        if (p.deflected) {
+          p.deflectTime += dt;
+          p.pos.addScaledVector(p.vel, dt);
+          p.vel.y -= 13.5 * dt;
+          const s = Math.max(0.02, 1.0 - p.deflectTime * 2.1);
+          instDummy.position.copy(p.pos);
+          instDummy.rotation.set(elapsedSec * 9 + p.phase, elapsedSec * 7, 0);
+          instDummy.scale.setScalar(s);
+          instDummy.updateMatrix();
+          attackInst.setMatrixAt(i, instDummy.matrix);
+          if (p.deflectTime > 0.48) {
+            p.deflected = false;
+            p.progress = 0;
           }
-          pkt.mesh.visible = true;
+          continue;
+        }
 
-          if (pkt.deflected) {
-            pkt.deflectTime += simDt;
-            pkt.mesh.position.addScaledVector(pkt.deflectVel, simDt);
-            pkt.deflectVel.y -= 14.0 * simDt;
-            pkt.mesh.rotation.x += simDt * 9;
-            pkt.mesh.rotation.y += simDt * 7;
-            const s = Math.max(0.01, 1.0 - pkt.deflectTime * 1.9);
-            pkt.mesh.scale.setScalar(s);
-            if (pkt.deflectTime > 0.52) {
-              pkt.deflected = false;
-              pkt.progress = 0;
-              pkt.mesh.scale.setScalar(1);
-            }
-            continue;
-          }
+        p.progress += dt * p.speed * floodSpeedMult;
+        if (isEbpf && p.progress >= 0.21) {
+          p.deflected = true;
+          p.deflectTime = 0;
+          const impactZ = p.laneZ * 0.85;
+          const impactX = -4.55 - impactZ * 0.34;
+          p.pos.set(impactX, 0.95 + Math.sin(p.phase) * 0.72, impactZ);
+          p.vel.set(
+            -3.2 - Math.abs(Math.sin(p.phase)) * 2.8,
+            1.2 + Math.cos(p.phase) * 2.2,
+            2.2 + Math.sin(p.phase * 1.7) * 2.6,
+          );
+          instDummy.position.copy(p.pos);
+          instDummy.scale.setScalar(1.1);
+          instDummy.updateMatrix();
+          attackInst.setMatrixAt(i, instDummy.matrix);
+          continue;
+        }
 
-          const speedMult = 1.0 + (curPps / 40) * 0.9;
-          pkt.progress += simDt * pkt.speed * speedMult;
+        if (p.progress > 1.0) p.progress -= 1.0;
+        const x = -7.6 + p.progress * 15.8;
+        let y = 0.85 + Math.sin(p.progress * 11 + p.phase) * 0.32;
+        let z = p.laneZ;
+        if (!isEbpf && x > -1.75 && x < 5.55) {
+          const u = (x + 1.75) / 7.3;
+          const turns = u * Math.PI * 5.0;
+          z = Math.sin(turns) * 1.6;
+          y = -0.58 + Math.cos(turns) * 0.34 + Math.sin(u * Math.PI) * 0.38;
+        }
+        instDummy.position.set(x, y, z);
+        instDummy.rotation.set(elapsedSec * 6 + p.phase, elapsedSec * 5, 0);
+        instDummy.scale.setScalar(1.0);
+        instDummy.updateMatrix();
+        attackInst.setMatrixAt(i, instDummy.matrix);
+      }
+      attackInst.instanceMatrix.needsUpdate = true;
 
-          if (isEbpf && pkt.progress >= 0.25) {
-            // Slam into XDP lime shield at x = -5.5 and shatter downward!
-            pkt.deflected = true;
-            pkt.deflectTime = 0;
-            pkt.mesh.position.set(-5.65, 0.35 + Math.sin(pkt.phase) * 1.1, pkt.laneZ);
-            pkt.deflectVel.set(
-              -3.5 - Math.abs(Math.sin(pkt.phase)) * 3.5,
-              1.6 + Math.cos(pkt.phase) * 2.6,
-              Math.sin(pkt.phase * 2.3) * 4.5,
-            );
-            continue;
-          }
-
-          if (pkt.progress > 1.0) pkt.progress -= 1.0;
-
-          const x = -11.0 + pkt.progress * 22.0;
-          let y = 0.35 + Math.sin(pkt.progress * 10 + pkt.phase) * 0.35;
-          if (!isEbpf && x > 1.5 && x < 9.4) {
-            // Sidecar mode: attack floods up into Envoy detour too!
-            const u = (x - 1.5) / 7.9;
-            y = 0.35 + Math.sin(u * Math.PI) * 3.25;
-          }
-          pkt.mesh.position.set(x, y, pkt.laneZ);
-          pkt.mesh.rotation.z += simDt * 6;
-        } else {
-          // Legitimate RPC packets
-          const speedScale = isEbpf ? 1.25 : curFlood ? 0.28 : 0.55;
-          pkt.progress += simDt * pkt.speed * speedScale;
-          if (pkt.progress > 1.0) pkt.progress -= 1.0;
-
-          const x = -11.0 + pkt.progress * 22.0;
-          let y = 0.25;
-          let z = pkt.laneZ;
-          if (!isEbpf && x > 1.5 && x < 9.4) {
-            const u = (x - 1.5) / 7.9;
-            y = 0.25 + Math.sin(u * Math.PI) * 3.35;
-            z = pkt.laneZ * (1.0 - 0.55 * Math.sin(u * Math.PI));
-          }
-          pkt.mesh.position.set(x, y, z);
+      if (st.floodActive && isEbpf) {
+        packetsDroppedAccum += st.attackPpsMillions * dt;
+      }
+      if (dropCounterRef.current) {
+        const txt = st.floodActive
+          ? isEbpf
+            ? `XDP_DROP ${st.attackPpsMillions.toFixed(1)}M/s · ${packetsDroppedAccum.toFixed(0)}M`
+            : `IPTABLES OVERLOAD · ${st.attackPpsMillions.toFixed(1)}M/s`
+          : `LINE STEADY · ${st.nicSpeedGbps}GbE`;
+        if (dropCounterRef.current.textContent !== txt) {
+          dropCounterRef.current.textContent = txt;
         }
       }
-
-      renderer.render(scene, camera);
-    };
-
-    const startLoop = () => {
-      if (rafId !== 0 || !shouldRun()) return;
-      lastFrameTime = 0;
-      fpsTracker.reset(0);
-      rafId = requestAnimationFrame(animate);
-    };
-
-    syncLoopRef.current = () => {
-      if (shouldRun()) {
-        startLoop();
-      } else {
-        stopLoop();
-        renderer.render(scene, camera);
-      }
-    };
-
-    resetCameraInnerRef.current = () => {
-      orbitYawOffset = 0;
-      orbitPitchOffset = 0;
-      zoomScale = 1.0;
-      if (!shouldRun()) {
-        camera.position.set(...CAMERA_TARGETS.pipeline.pos);
-        currentLook.set(...CAMERA_TARGETS.pipeline.look);
-        camera.lookAt(currentLook);
-        renderer.render(scene, camera);
-      }
-    };
-
-    const onVisibilityChange = () => {
-      isTabVisible = !document.hidden;
-      if (isTabVisible) {
-        startLoop();
-      } else {
-        stopLoop();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibilityChange);
-
-    const onReducedMotionChange = (ev: MediaQueryListEvent) => {
-      prefersReduced = ev.matches;
-    };
-    reducedMotionMq?.addEventListener?.("change", onReducedMotionChange);
-
-    const intersectionObs =
-      typeof IntersectionObserver !== "undefined"
-        ? new IntersectionObserver(
-            (entries) => {
-              const visible = entries.some(
-                (entry) => entry.isIntersecting && entry.intersectionRatio >= 0.05,
-              );
-              isInViewport = visible;
-              if (visible) {
-                startLoop();
-              } else {
-                stopLoop();
-              }
-            },
-            { threshold: 0.05 },
-          )
-        : null;
-    intersectionObs?.observe(container);
-
-    // Render initial frame and start visibility/viewport-guarded rAF loop
-    renderer.render(scene, camera);
-    if (shouldRun()) {
-      startLoop();
-    } else {
-      stopLoop();
-    }
+    });
 
     return () => {
-      syncLoopRef.current = null;
-      resetCameraInnerRef.current = null;
-      stopLoop();
-      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      syncSceneRef.current = null;
+      snapCameraRef.current = null;
+      applyZoomRef.current = null;
+      resetOrbitRef.current = null;
+      runtimeRef.current = null;
+      domEl.removeEventListener("pointerdown", onPointerDown);
+      domEl.removeEventListener("pointerleave", onPointerLeave);
+      domEl.removeEventListener("wheel", onWheel);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
-      renderer.domElement.removeEventListener("wheel", onWheel);
-      window.removeEventListener("resize", onResize);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      reducedMotionMq?.removeEventListener?.("change", onReducedMotionChange);
-      resizeObs?.disconnect();
-      intersectionObs?.disconnect();
-
-      // P0 FIX: Complete recursive Three.js geometry, material & texture disposal
-      const disposedGeos = new Set<THREE.BufferGeometry>();
-      const disposedMats = new Set<THREE.Material>();
-      const disposedTexs = new Set<THREE.Texture>();
-      scene.traverse((obj) => {
-        const meshLike = obj as {
-          geometry?: THREE.BufferGeometry;
-          material?: THREE.Material | THREE.Material[];
-        };
-        if (meshLike.geometry && !disposedGeos.has(meshLike.geometry)) {
-          meshLike.geometry.dispose();
-          disposedGeos.add(meshLike.geometry);
-        }
-        if (meshLike.material) {
-          const mats = Array.isArray(meshLike.material) ? meshLike.material : [meshLike.material];
-          for (const mat of mats) {
-            for (const val of Object.values(mat)) {
-              if (val && typeof val === "object" && "isTexture" in val) {
-                const tex = val as THREE.Texture;
-                if (!disposedTexs.has(tex)) {
-                  tex.dispose();
-                  disposedTexs.add(tex);
-                }
-              }
-            }
-            if (!disposedMats.has(mat)) {
-              mat.dispose();
-              disposedMats.add(mat);
-            }
-          }
-        }
-      });
-      renderer.dispose();
+      runtime.dispose();
     };
   }, []);
 
-  const activeStage = STAGES.find((s) => s.id === selectedStageId) ?? STAGES[1];
-  const xdpLayer = xdpResult.layers.find((l) => l.layer === "xdp_native")!;
-  const iptLayer = xdpResult.layers.find((l) => l.layer === "iptables_raw")!;
+  const lightingTag =
+    lightingPreset === "noon"
+      ? t.scene.lightNoon
+      : lightingPreset === "dusk"
+        ? t.scene.lightDusk
+        : t.scene.lightObsidian;
 
   return (
-    <div className="plate">
-      <div className="plate-header">
-        <span className="plate-title">
-          {t.scene.titlePrefix} // {mode === "ebpf_sockmap" ? t.scene.fastpathSuffix : t.scene.sidecarSuffix}
-        </span>
-        <div className="scene-hud-group">
-          <span
-            className={`fps-telemetry-pill mono ${isPaused ? "paused" : ""}`}
-            title={locale === "vi" ? "Tần số khung hình 3D trực tiếp" : "Live 3D Frame Telemetry"}
-          >
-            <span className="fps-dot" aria-hidden="true" />
-            <span ref={fpsPillRef}>{isPaused ? "PAUSED | 0.0 ms" : "60 FPS | 16.7 ms"}</span>
+    <div className="hero-stage-frame">
+      <div
+        ref={hostRef}
+        className="hero-canvas-host"
+        aria-label="Interactive 3D 400GbE NIC-to-Kernel Copper PCB XDP and eBPF Sockmap Cutaway"
+      >
+        {webglUnavailable && (
+          <div className="webgl-fallback mono">
+            WEBGL2 CONTEXT UNAVAILABLE // DETERMINISTIC ENGINE ACTIVE
+          </div>
+        )}
+      </div>
+
+      {/* Unified Non-Overlapping Top HUD Strip (Zero Collisions at 390px Mobile & 1440px Desktop) */}
+      <div className="stage-overlay-top">
+        <div className="stage-overlay-tl">
+          <span className="hud-pill hud-pill-brand mono">
+            <span className={`pulse-dot ${mode === "ebpf_sockmap" ? "lime" : "violet"}`} />
+            {nicSpeedGbps}GbE QSFP-DD // {mode === "ebpf_sockmap" ? "XDP + SOCKMAP" : "ISTIO SIDECAR"}
           </span>
+          <span
+            ref={fpsBadgeRef}
+            className="hud-pill hud-pill-fps mono"
+            data-testid="hud-fps-pill"
+          >
+            60 FPS · 2.4ms | SW
+          </span>
+          <span className="hud-pill hud-pill-light mono" data-testid="hud-lighting-pill">
+            {lightingTag}
+          </span>
+        </div>
+
+        {/* Minimal Top-Right Viewport Utility Controls (+ / - Zoom, Pause, Reset) */}
+        <div className="stage-overlay-tr">
           <button
             type="button"
-            className={`mini-btn ${cameraPreset === "pipeline" ? "active" : ""}`}
-            onClick={() => setCameraPreset("pipeline")}
+            className="stage-icon-btn mono"
+            onClick={() => onZoomStep(-1)}
+            aria-label={locale === "vi" ? "Phóng to 3D" : "Zoom in 3D"}
+            title="Ctrl+Scroll / +"
           >
-            {t.scene.camPipeline}
+            +
           </button>
           <button
             type="button"
-            className={`mini-btn ${cameraPreset === "xdp_edge" ? "active" : ""}`}
-            onClick={() => setCameraPreset("xdp_edge")}
+            className="stage-icon-btn mono"
+            onClick={() => onZoomStep(1)}
+            aria-label={locale === "vi" ? "Thu nhỏ 3D" : "Zoom out 3D"}
+            title="Ctrl+Scroll / -"
           >
-            {t.scene.camXdpEdge}
+            -
           </button>
           <button
             type="button"
-            className={`mini-btn ${cameraPreset === "top" ? "active" : ""}`}
-            onClick={() => setCameraPreset("top")}
+            className={`stage-icon-btn mono ${isPaused ? "active" : ""}`}
+            onClick={onTogglePause}
+            aria-pressed={isPaused}
           >
-            {t.scene.camTop}
+            {isPaused ? (locale === "vi" ? "CHẠY" : "PLAY") : locale === "vi" ? "DỪNG" : "PAUSE"}
           </button>
-          {onTogglePause && (
-            <button
-              type="button"
-              className={`mini-btn ${isPaused ? "active" : ""}`}
-              onClick={onTogglePause}
-              title="Space"
-              aria-pressed={isPaused}
-            >
-              {isPaused ? (locale === "vi" ? "CHẠY" : "PLAY") : locale === "vi" ? "DỪNG" : "PAUSE"}
-            </button>
-          )}
-          {onResetCamera && (
-            <button
-              type="button"
-              className="mini-btn"
-              onClick={onResetCamera}
-              title="R"
-            >
-              {locale === "vi" ? "ĐẶT LẠI" : "RESET"}
-            </button>
-          )}
+          <button
+            type="button"
+            className="stage-icon-btn mono"
+            onClick={onResetCamera}
+          >
+            {locale === "vi" ? "ĐẶT LẠI" : "RESET"}
+          </button>
         </div>
       </div>
 
-      <div className="scene-wrapper">
-        <div className="scene-hud-top">
-          <div className="scene-hud-group">
-            {STAGES.map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                className={`mini-btn ${selectedStageId === st.id ? "active" : ""}`}
-                onClick={() => setSelectedStageId(st.id)}
-              >
-                {st.title.split(" // ")[0]}
-              </button>
-            ))}
+      {/* Hover-Only Precision Callout Pin (Rule 7 dynamic subtitles, zero label soup!) */}
+      {hoveredPin && (
+        <div
+          className={`hover-callout-pin accent-${hoveredPin.accent}`}
+          style={{ left: `${hoveredPin.cardX}px`, top: `${hoveredPin.cardY}px` }}
+          role="status"
+        >
+          <div className="hover-callout-head">
+            <span className="hover-callout-title">{hoveredPin.title}</span>
+            <span className="hover-callout-badge mono">{hoveredPin.badge}</span>
           </div>
-          <div className={`status-chip ${floodActive ? (mode === "ebpf_sockmap" ? "lime" : "crimson") : "cyan"}`}>
-            <span className="pulse-dot" />
+          <div className="hover-callout-sub mono">{hoveredPin.subtitle}</div>
+        </div>
+      )}
+
+      {/* Slim Non-Blocking Bottom Bar (Live Drop Counter + Compact Legend + Ctrl+Scroll Hint) */}
+      <div className="stage-overlay-bottom">
+        <div className="hud-pill mono stage-drop-pill">
+          <span className={`pulse-dot ${floodActive ? (mode === "ebpf_sockmap" ? "lime" : "crimson") : "cyan"}`} />
+          <span ref={dropCounterRef}>
             {floodActive
               ? mode === "ebpf_sockmap"
-                ? `${t.scene.xdpShattered}: ${xdpLayer.dropped_attack_mpps.toFixed(1)}M PPS (${attackVector.toUpperCase()})`
-                : `${t.scene.iptablesLeaked}: ${iptLayer.leaked_attack_mpps.toFixed(1)}M PPS`
-              : `${t.scene.steadyState} // P99 ${p99Ms.toFixed(2)} ms`}
-          </div>
+                ? `XDP_DROP ${attackPpsMillions.toFixed(1)}M/s`
+                : `IPTABLES OVERLOAD · ${attackPpsMillions.toFixed(1)}M/s`
+              : `LINE STEADY · ${nicSpeedGbps}GbE`}
+          </span>
         </div>
 
-        {webglUnavailable ? (
-          <div style={{ padding: 24, height: "100%", display: "flex", flexDirection: "column", justifyContent: "center" }}>
-            <div className="mono" style={{ fontSize: 12, color: "#84CC16", marginBottom: 12 }}>
-              WEBGL FALLBACK TELEMETRY VIEW // {mode.toUpperCase()}
-            </div>
-            <svg viewBox="0 0 900 220" width="100%" className="responsive-svg" role="img" aria-label="Kernel packet pipeline diagram">
-              {STAGES.map((st, i) => {
-                const cx = 90 + i * 180;
-                const active = st.id === selectedStageId;
-                return (
-                  <g key={st.id} onClick={() => setSelectedStageId(st.id)} style={{ cursor: "pointer" }}>
-                    <rect
-                      x={cx - 72}
-                      y={65}
-                      width={144}
-                      height={76}
-                      fill="#111620"
-                      stroke={active ? "#84CC16" : "#243042"}
-                      strokeWidth={active ? 2 : 1}
-                    />
-                    <text x={cx} y={96} textAnchor="middle" fill="#EEF2F7" fontSize="10" fontFamily="JetBrains Mono">
-                      {st.title.split("// ")[1]}
-                    </text>
-                    <text x={cx} y={118} textAnchor="middle" fill="#AEBFD4" fontSize="9" fontFamily="JetBrains Mono">
-                      {mode === "ebpf_sockmap" ? "O(1) BPF" : "NETFILTER"}
-                    </text>
-                    {i < STAGES.length - 1 && (
-                      <line
-                        x1={cx + 72}
-                        y1={103}
-                        x2={cx + 108}
-                        y2={103}
-                        stroke={mode === "ebpf_sockmap" ? "#06B6D4" : "#A855F7"}
-                        strokeWidth={2}
-                      />
-                    )}
-                  </g>
-                );
-              })}
-            </svg>
-          </div>
-        ) : (
-          <div ref={hostRef} className="scene-canvas-host" />
-        )}
-
-        <div className="scene-hud-bottom">
-          <div className="scene-inspector">
-            <div className="mono" style={{ fontSize: 11, color: "#84CC16", fontWeight: 700, marginBottom: 3 }}>
-              {activeStage.title}
-            </div>
-            <div className="mono" style={{ fontSize: 11, color: "#06B6D4", marginBottom: 4 }}>
-              {t.scene.hookLabel}: {mode === "ebpf_sockmap" ? activeStage.ebpfHook : activeStage.sidecarHook}
-            </div>
-            <div style={{ fontSize: 12, color: "#AEBFD4" }}>
-              {mode === "ebpf_sockmap" ? activeStage.ebpfDetail : activeStage.sidecarDetail}
-            </div>
-          </div>
-
-          <div className="scene-legend">
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: "#84CC16" }} />
-              {t.scene.legendXdp}
-            </span>
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: "#06B6D4" }} />
-              {t.scene.legendLegit}
-            </span>
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: "#F43F5E" }} />
-              {t.scene.legendAttack}
-            </span>
-            <span className="legend-item">
-              <span className="legend-swatch" style={{ background: "#A855F7" }} />
-              {t.scene.legendSidecar}
-            </span>
-          </div>
+        <div className="stage-micro-legend mono">
+          <span className="legend-dot-item">
+            <i className="swatch-lime" />
+            {t.scene.legendXdp}
+          </span>
+          <span className="legend-dot-item">
+            <i className="swatch-copper" />
+            {t.scene.legendCopper}
+          </span>
+          <span className="legend-dot-item">
+            <i className="swatch-crimson" />
+            {t.scene.legendAttack}
+          </span>
+          <span className="legend-dot-item">
+            <i className="swatch-violet" />
+            {t.scene.legendSidecar}
+          </span>
+          <span className="legend-hint-sep">{t.scene.ctrlZoomHint}</span>
         </div>
       </div>
+
+      <span className="sr-only" aria-live="polite">
+        {`${cameraPreset} ${lightingPreset} ${attackVector} ${p99Ms.toFixed(2)}ms`}
+      </span>
     </div>
   );
 };
+
+export default KernelPipeline3D;

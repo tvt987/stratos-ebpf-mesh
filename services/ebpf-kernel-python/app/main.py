@@ -10,6 +10,8 @@ from app.ebpf_engine import (
     TETRAGON_ATTACK_PRESETS,
     FlamegraphRequest,
     FlamegraphResponse,
+    LayerCycleBudgetRequest,
+    LayerCycleBudgetResponse,
     MaglevEncryptionRequest,
     MaglevEncryptionResponse,
     MeshCompareRequest,
@@ -22,8 +24,12 @@ from app.ebpf_engine import (
     VerifierCheckResponse,
     XdpDdosRequest,
     XdpDdosResponse,
+    XdpTokenBucketRequest,
+    XdpTokenBucketResponse,
     compare_service_mesh,
+    evaluate_layer_cycle_budget,
     evaluate_tetragon_syscall,
+    evaluate_xdp_token_bucket,
     generate_flamegraph,
     run_tetragon_audit_suite,
     simulate_maglev_and_encryption,
@@ -103,3 +109,13 @@ def api_tetragon_evaluate(req: TetragonEvalRequest) -> TetragonEvalResponse:
 @app.post("/api/v1/tetragon/audit-suite", response_model=TetragonAuditSuiteResponse)
 def api_tetragon_audit_suite(policy: TetragonPolicyConfig) -> TetragonAuditSuiteResponse:
     return run_tetragon_audit_suite(policy)
+
+
+@app.post("/api/v1/xdp/cycle-budget", response_model=LayerCycleBudgetResponse)
+def api_xdp_cycle_budget(req: LayerCycleBudgetRequest) -> LayerCycleBudgetResponse:
+    return evaluate_layer_cycle_budget(req)
+
+
+@app.post("/api/v1/xdp/token-bucket", response_model=XdpTokenBucketResponse)
+def api_xdp_token_bucket(req: XdpTokenBucketRequest) -> XdpTokenBucketResponse:
+    return evaluate_xdp_token_bucket(req)

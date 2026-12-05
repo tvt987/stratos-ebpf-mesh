@@ -380,7 +380,7 @@ class XdpDdosRequest(BaseModel):
     attack_pps_millions: float = Field(default=25.0, ge=1.0, le=40.0)
     legitimate_pps_millions: float = Field(default=0.85, ge=0.05, le=10.0)
     attack_vector: AttackVector = Field(default="syn_flood")
-    nic_speed_gbps: Literal[10, 25, 40, 100] = Field(default=100)
+    nic_speed_gbps: Literal[10, 25, 40, 100, 400] = Field(default=100)
     cpu_cores: int = Field(default=16, ge=4, le=128)
 
 
@@ -2485,4 +2485,144 @@ def simulate_maglev_and_encryption(req: MaglevEncryptionRequest) -> MaglevEncryp
         wireguard_vs_mtls_p99_speedup=wg_vs_mtls_p99,
         cilium_config_yaml=config_yaml,
         summary=summary,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 8. Wave 11: Per-Packet CPU Cycle Budget & Token-Bucket XDP SYN-Flood Limiter
+# ---------------------------------------------------------------------------
+
+
+class LayerCycleBudgetRequest(BaseModel):
+    attack_vector: AttackVector = Field(default="syn_flood")
+    nic_speed_gbps: Literal[10, 25, 40, 100, 400] = Field(default=400)
+    cpu_cores: int = Field(default=16, ge=4, le=128)
+    cpu_ghz: float = Field(default=3.0, ge=1.5, le=5.5)
+
+
+class LayerCycleSpec(BaseModel):
+    layer: MitigationLayer
+    ns_per_packet: float
+    cpu_cycles_per_packet: float
+    single_core_max_mpps: float
+    effective_capacity_mpps: float
+    wire_rate_coverage_pct: float
+    sk_buff_allocated: bool
+
+
+class LayerCycleBudgetResponse(BaseModel):
+    request: LayerCycleBudgetRequest
+    packet_size_bytes: int
+    wire_rate_max_mpps: float
+    xdp_vs_tc_cycle_ratio: float
+    xdp_vs_iptables_cycle_ratio: float
+    xdp_vs_envoy_cycle_ratio: float
+    layers: list[LayerCycleSpec]
+
+
+def evaluate_layer_cycle_budget(req: LayerCycleBudgetRequest) -> LayerCycleBudgetResponse:
+    spec = _VECTOR_SPECS[req.attack_vector]
+    pkt_bytes = int(spec["packet_bytes"])  # type: ignore[arg-type]
+    wire_bits_per_pkt = (pkt_bytes + 20) * 8
+    wire_rate_max_mpps = (req.nic_speed_gbps * 1e9) / wire_bits_per_pkt / 1e6
+
+    rss_scaling = req.cpu_cores * 0.88
+    conntrack_scaling = req.cpu_cores ** 0.42
+    userspace_scaling = req.cpu_cores ** 0.55
+
+    xdp_ns = float(spec["xdp_ns"])  # type: ignore[arg-type]
+    tc_ns = float(spec["tc_ns"])  # type: ignore[arg-type]
+    ipt_ns = float(spec["ipt_ns"])  # type: ignore[arg-type]
+    usr_ns = float(spec["usr_ns"])  # type: ignore[arg-type]
+
+    defs: list[tuple[MitigationLayer, float, float, bool]] = [
+        ("xdp_native", xdp_ns, min(wire_rate_max_mpps, float(spec["xdp_core_mpps"]) * rss_scaling), False),  # type: ignore[arg-type]
+        ("tc_ebpf", tc_ns, min(wire_rate_max_mpps, float(spec["tc_core_mpps"]) * rss_scaling), True),  # type: ignore[arg-type]
+        ("iptables_raw", ipt_ns, float(spec["ipt_base_mpps"]) * conntrack_scaling, True),  # type: ignore[arg-type]
+        ("userspace_envoy", usr_ns, float(spec["usr_base_mpps"]) * userspace_scaling, True),  # type: ignore[arg-type]
+    ]
+
+    layers: list[LayerCycleSpec] = []
+    for layer, ns_pkt, cap_mpps, skb in defs:
+        cycles = ns_pkt * req.cpu_ghz
+        single_core = 1000.0 / max(ns_pkt, 0.1)
+        coverage = min(100.0, (cap_mpps / max(wire_rate_max_mpps, 1e-6)) * 100.0)
+        layers.append(
+            LayerCycleSpec(
+                layer=layer,
+                ns_per_packet=_r(ns_pkt, 2),
+                cpu_cycles_per_packet=_r(cycles, 1),
+                single_core_max_mpps=_r(single_core, 2),
+                effective_capacity_mpps=_r(cap_mpps, 2),
+                wire_rate_coverage_pct=_r(coverage, 2),
+                sk_buff_allocated=skb,
+            )
+        )
+
+    return LayerCycleBudgetResponse(
+        request=req,
+        packet_size_bytes=pkt_bytes,
+        wire_rate_max_mpps=_r(wire_rate_max_mpps, 2),
+        xdp_vs_tc_cycle_ratio=_r(tc_ns / max(xdp_ns, 0.1), 2),
+        xdp_vs_iptables_cycle_ratio=_r(ipt_ns / max(xdp_ns, 0.1), 2),
+        xdp_vs_envoy_cycle_ratio=_r(usr_ns / max(xdp_ns, 0.1), 2),
+        layers=layers,
+    )
+
+
+class XdpTokenBucketRequest(BaseModel):
+    incoming_syn_mpps: float = Field(default=25.0, ge=0.1, le=400.0)
+    refill_rate_mpps: float = Field(default=0.5, ge=0.01, le=100.0)
+    burst_tokens_millions: float = Field(default=0.25, ge=0.0, le=50.0)
+    window_seconds: float = Field(default=1.0, ge=0.1, le=60.0)
+    cpu_ghz: float = Field(default=3.0, ge=1.5, le=5.5)
+
+
+class XdpTokenBucketResponse(BaseModel):
+    request: XdpTokenBucketRequest
+    total_syn_packets_m: float
+    available_tokens_m: float
+    passed_packets_m: float
+    dropped_packets_m: float
+    drop_ratio_pct: float
+    pass_ratio_pct: float
+    effective_drop_mpps: float
+    xdp_cycles_per_drop: float
+    iptables_cycles_per_drop: float
+    cycle_savings_factor: float
+    sk_buff_slab_saved_gb_per_sec: float
+    verdict: Literal["XDP_SHIELD_HOLDING", "NOMINAL_PASS_THROUGH"]
+
+
+def evaluate_xdp_token_bucket(req: XdpTokenBucketRequest) -> XdpTokenBucketResponse:
+    total_pkts = req.incoming_syn_mpps * req.window_seconds
+    avail_tokens = req.burst_tokens_millions + req.refill_rate_mpps * req.window_seconds
+    passed = min(total_pkts, avail_tokens)
+    dropped = max(0.0, total_pkts - passed)
+    drop_ratio = (dropped / max(total_pkts, 1e-9)) * 100.0
+    pass_ratio = (passed / max(total_pkts, 1e-9)) * 100.0
+    eff_drop_mpps = dropped / req.window_seconds
+
+    xdp_cycles = 14.0 * req.cpu_ghz
+    ipt_cycles = 680.0 * req.cpu_ghz
+    cycle_savings = 680.0 / 14.0
+    slab_saved_gb_s = (eff_drop_mpps * 1e6 * 256.0) / 1e9
+    verdict: Literal["XDP_SHIELD_HOLDING", "NOMINAL_PASS_THROUGH"] = (
+        "XDP_SHIELD_HOLDING" if dropped > 0.0 else "NOMINAL_PASS_THROUGH"
+    )
+
+    return XdpTokenBucketResponse(
+        request=req,
+        total_syn_packets_m=_r(total_pkts, 4),
+        available_tokens_m=_r(avail_tokens, 4),
+        passed_packets_m=_r(passed, 4),
+        dropped_packets_m=_r(dropped, 4),
+        drop_ratio_pct=_r(drop_ratio, 2),
+        pass_ratio_pct=_r(pass_ratio, 2),
+        effective_drop_mpps=_r(eff_drop_mpps, 3),
+        xdp_cycles_per_drop=_r(xdp_cycles, 1),
+        iptables_cycles_per_drop=_r(ipt_cycles, 1),
+        cycle_savings_factor=_r(cycle_savings, 2),
+        sk_buff_slab_saved_gb_per_sec=_r(slab_saved_gb_s, 3),
+        verdict=verdict,
     )

@@ -1,0 +1,700 @@
+{
+  "schema_version": "11G.2.0",
+  "service": "stratos-ebpf-mesh",
+  "mesh_comparison_vectors": [
+    {
+      "id": "baseline_250pods_mtls",
+      "input": {
+        "pod_count": 250,
+        "node_count": 12,
+        "rps_per_pod": 1200.0,
+        "payload_bytes": 2048,
+        "mtls_enabled": true
+      },
+      "expected": {
+        "ebpf_p50_us": 148.2,
+        "ebpf_p99_us": 176.64,
+        "ebpf_p99_ms": 0.177,
+        "sidecar_p50_us": 1915.4,
+        "sidecar_p99_us": 2411.68,
+        "sidecar_p99_ms": 2.412,
+        "p99_speedup_factor": 13.65,
+        "p99_latency_saved_ms": 2.235,
+        "ebpf_memory_mb": 246.0,
+        "sidecar_memory_mb": 16538.0,
+        "memory_reduction_pct": 98.51,
+        "ebpf_buffer_copies": 2,
+        "sidecar_buffer_copies": 6,
+        "ebpf_tcp_traversals": 0,
+        "sidecar_tcp_traversals": 4
+      }
+    },
+    {
+      "id": "scale_2000pods_40nodes",
+      "input": {
+        "pod_count": 2000,
+        "node_count": 40,
+        "rps_per_pod": 1200.0,
+        "payload_bytes": 2048,
+        "mtls_enabled": true
+      },
+      "expected": {
+        "ebpf_p50_us": 148.2,
+        "ebpf_p99_us": 176.64,
+        "ebpf_p99_ms": 0.177,
+        "sidecar_p50_us": 2160.4,
+        "sidecar_p99_us": 2984.81,
+        "sidecar_p99_ms": 2.985,
+        "p99_speedup_factor": 16.9,
+        "p99_latency_saved_ms": 2.808,
+        "ebpf_memory_mb": 960.0,
+        "sidecar_memory_mb": 130960.0,
+        "memory_reduction_pct": 99.27,
+        "ebpf_buffer_copies": 2,
+        "sidecar_buffer_copies": 6,
+        "ebpf_tcp_traversals": 0,
+        "sidecar_tcp_traversals": 4
+      }
+    },
+    {
+      "id": "plaintext_250pods",
+      "input": {
+        "pod_count": 250,
+        "node_count": 12,
+        "rps_per_pod": 1200.0,
+        "payload_bytes": 2048,
+        "mtls_enabled": false
+      },
+      "expected": {
+        "ebpf_p50_us": 118.4,
+        "ebpf_p99_us": 141.12,
+        "ebpf_p99_ms": 0.141,
+        "sidecar_p50_us": 1595.4,
+        "sidecar_p99_us": 2008.77,
+        "sidecar_p99_ms": 2.009,
+        "p99_speedup_factor": 14.23,
+        "p99_latency_saved_ms": 1.868,
+        "ebpf_memory_mb": 246.0,
+        "sidecar_memory_mb": 16538.0,
+        "memory_reduction_pct": 98.51,
+        "ebpf_buffer_copies": 2,
+        "sidecar_buffer_copies": 6,
+        "ebpf_tcp_traversals": 0,
+        "sidecar_tcp_traversals": 4
+      }
+    },
+    {
+      "id": "large_payload_16kb",
+      "input": {
+        "pod_count": 500,
+        "node_count": 20,
+        "rps_per_pod": 2500.0,
+        "payload_bytes": 16384,
+        "mtls_enabled": true
+      },
+      "expected": {
+        "ebpf_p50_us": 212.6,
+        "ebpf_p99_us": 253.84,
+        "ebpf_p99_ms": 0.254,
+        "sidecar_p50_us": 2296.2,
+        "sidecar_p99_us": 2985.06,
+        "sidecar_p99_ms": 2.985,
+        "p99_speedup_factor": 11.76,
+        "p99_latency_saved_ms": 2.731,
+        "ebpf_memory_mb": 420.0,
+        "sidecar_memory_mb": 32980.0,
+        "memory_reduction_pct": 98.73,
+        "ebpf_buffer_copies": 2,
+        "sidecar_buffer_copies": 6,
+        "ebpf_tcp_traversals": 0,
+        "sidecar_tcp_traversals": 4
+      }
+    }
+  ],
+  "xdp_cycle_budget_vectors": [
+    {
+      "id": "syn_400gbe_16c_3ghz",
+      "input": {
+        "attack_vector": "syn_flood",
+        "nic_speed_gbps": 400,
+        "cpu_cores": 16,
+        "cpu_ghz": 3.0
+      },
+      "expected": {
+        "packet_size_bytes": 64,
+        "wire_rate_max_mpps": 595.24,
+        "xdp_vs_tc_cycle_ratio": 10.36,
+        "xdp_vs_iptables_cycle_ratio": 48.57,
+        "xdp_vs_envoy_cycle_ratio": 300.0,
+        "layers": {
+          "xdp_native": {
+            "layer": "xdp_native",
+            "ns_per_packet": 14.0,
+            "cpu_cycles_per_packet": 42.0,
+            "single_core_max_mpps": 71.43,
+            "effective_capacity_mpps": 260.48,
+            "wire_rate_coverage_pct": 43.76,
+            "sk_buff_allocated": false
+          },
+          "tc_ebpf": {
+            "layer": "tc_ebpf",
+            "ns_per_packet": 145.0,
+            "cpu_cycles_per_packet": 435.0,
+            "single_core_max_mpps": 6.9,
+            "effective_capacity_mpps": 45.06,
+            "wire_rate_coverage_pct": 7.57,
+            "sk_buff_allocated": true
+          },
+          "iptables_raw": {
+            "layer": "iptables_raw",
+            "ns_per_packet": 680.0,
+            "cpu_cycles_per_packet": 2040.0,
+            "single_core_max_mpps": 1.47,
+            "effective_capacity_mpps": 1.47,
+            "wire_rate_coverage_pct": 0.25,
+            "sk_buff_allocated": true
+          },
+          "userspace_envoy": {
+            "layer": "userspace_envoy",
+            "ns_per_packet": 4200.0,
+            "cpu_cycles_per_packet": 12600.0,
+            "single_core_max_mpps": 0.24,
+            "effective_capacity_mpps": 0.39,
+            "wire_rate_coverage_pct": 0.07,
+            "sk_buff_allocated": true
+          }
+        }
+      }
+    },
+    {
+      "id": "syn_100gbe_16c_3ghz",
+      "input": {
+        "attack_vector": "syn_flood",
+        "nic_speed_gbps": 100,
+        "cpu_cores": 16,
+        "cpu_ghz": 3.0
+      },
+      "expected": {
+        "packet_size_bytes": 64,
+        "wire_rate_max_mpps": 148.81,
+        "xdp_vs_tc_cycle_ratio": 10.36,
+        "xdp_vs_iptables_cycle_ratio": 48.57,
+        "xdp_vs_envoy_cycle_ratio": 300.0,
+        "layers": {
+          "xdp_native": {
+            "layer": "xdp_native",
+            "ns_per_packet": 14.0,
+            "cpu_cycles_per_packet": 42.0,
+            "single_core_max_mpps": 71.43,
+            "effective_capacity_mpps": 148.81,
+            "wire_rate_coverage_pct": 100.0,
+            "sk_buff_allocated": false
+          },
+          "tc_ebpf": {
+            "layer": "tc_ebpf",
+            "ns_per_packet": 145.0,
+            "cpu_cycles_per_packet": 435.0,
+            "single_core_max_mpps": 6.9,
+            "effective_capacity_mpps": 45.06,
+            "wire_rate_coverage_pct": 30.28,
+            "sk_buff_allocated": true
+          },
+          "iptables_raw": {
+            "layer": "iptables_raw",
+            "ns_per_packet": 680.0,
+            "cpu_cycles_per_packet": 2040.0,
+            "single_core_max_mpps": 1.47,
+            "effective_capacity_mpps": 1.47,
+            "wire_rate_coverage_pct": 0.99,
+            "sk_buff_allocated": true
+          },
+          "userspace_envoy": {
+            "layer": "userspace_envoy",
+            "ns_per_packet": 4200.0,
+            "cpu_cycles_per_packet": 12600.0,
+            "single_core_max_mpps": 0.24,
+            "effective_capacity_mpps": 0.39,
+            "wire_rate_coverage_pct": 0.26,
+            "sk_buff_allocated": true
+          }
+        }
+      }
+    },
+    {
+      "id": "h2_reset_400gbe_32c_35ghz",
+      "input": {
+        "attack_vector": "http2_rapid_reset",
+        "nic_speed_gbps": 400,
+        "cpu_cores": 32,
+        "cpu_ghz": 3.5
+      },
+      "expected": {
+        "packet_size_bytes": 128,
+        "wire_rate_max_mpps": 337.84,
+        "xdp_vs_tc_cycle_ratio": 9.49,
+        "xdp_vs_iptables_cycle_ratio": 42.05,
+        "xdp_vs_envoy_cycle_ratio": 348.72,
+        "layers": {
+          "xdp_native": {
+            "layer": "xdp_native",
+            "ns_per_packet": 19.5,
+            "cpu_cycles_per_packet": 68.3,
+            "single_core_max_mpps": 51.28,
+            "effective_capacity_mpps": 337.84,
+            "wire_rate_coverage_pct": 100.0,
+            "sk_buff_allocated": false
+          },
+          "tc_ebpf": {
+            "layer": "tc_ebpf",
+            "ns_per_packet": 185.0,
+            "cpu_cycles_per_packet": 647.5,
+            "single_core_max_mpps": 5.41,
+            "effective_capacity_mpps": 67.58,
+            "wire_rate_coverage_pct": 20.0,
+            "sk_buff_allocated": true
+          },
+          "iptables_raw": {
+            "layer": "iptables_raw",
+            "ns_per_packet": 820.0,
+            "cpu_cycles_per_packet": 2870.0,
+            "single_core_max_mpps": 1.22,
+            "effective_capacity_mpps": 1.54,
+            "wire_rate_coverage_pct": 0.46,
+            "sk_buff_allocated": true
+          },
+          "userspace_envoy": {
+            "layer": "userspace_envoy",
+            "ns_per_packet": 6800.0,
+            "cpu_cycles_per_packet": 23800.0,
+            "single_core_max_mpps": 0.15,
+            "effective_capacity_mpps": 0.28,
+            "wire_rate_coverage_pct": 0.08,
+            "sk_buff_allocated": true
+          }
+        }
+      }
+    },
+    {
+      "id": "udp_amp_100gbe_16c_3ghz",
+      "input": {
+        "attack_vector": "udp_amplification",
+        "nic_speed_gbps": 100,
+        "cpu_cores": 16,
+        "cpu_ghz": 3.0
+      },
+      "expected": {
+        "packet_size_bytes": 512,
+        "wire_rate_max_mpps": 23.5,
+        "xdp_vs_tc_cycle_ratio": 10.33,
+        "xdp_vs_iptables_cycle_ratio": 47.33,
+        "xdp_vs_envoy_cycle_ratio": 300.0,
+        "layers": {
+          "xdp_native": {
+            "layer": "xdp_native",
+            "ns_per_packet": 15.0,
+            "cpu_cycles_per_packet": 45.0,
+            "single_core_max_mpps": 66.67,
+            "effective_capacity_mpps": 23.5,
+            "wire_rate_coverage_pct": 100.0,
+            "sk_buff_allocated": false
+          },
+          "tc_ebpf": {
+            "layer": "tc_ebpf",
+            "ns_per_packet": 155.0,
+            "cpu_cycles_per_packet": 465.0,
+            "single_core_max_mpps": 6.45,
+            "effective_capacity_mpps": 23.5,
+            "wire_rate_coverage_pct": 100.0,
+            "sk_buff_allocated": true
+          },
+          "iptables_raw": {
+            "layer": "iptables_raw",
+            "ns_per_packet": 710.0,
+            "cpu_cycles_per_packet": 2130.0,
+            "single_core_max_mpps": 1.41,
+            "effective_capacity_mpps": 1.41,
+            "wire_rate_coverage_pct": 6.0,
+            "sk_buff_allocated": true
+          },
+          "userspace_envoy": {
+            "layer": "userspace_envoy",
+            "ns_per_packet": 4500.0,
+            "cpu_cycles_per_packet": 13500.0,
+            "single_core_max_mpps": 0.22,
+            "effective_capacity_mpps": 0.34,
+            "wire_rate_coverage_pct": 1.47,
+            "sk_buff_allocated": true
+          }
+        }
+      }
+    }
+  ],
+  "xdp_token_bucket_vectors": [
+    {
+      "id": "syn_25mpps_default_shield",
+      "input": {
+        "incoming_syn_mpps": 25.0,
+        "refill_rate_mpps": 0.5,
+        "burst_tokens_millions": 0.25,
+        "window_seconds": 1.0,
+        "cpu_ghz": 3.0
+      },
+      "expected": {
+        "total_syn_packets_m": 25.0,
+        "available_tokens_m": 0.75,
+        "passed_packets_m": 0.75,
+        "dropped_packets_m": 24.25,
+        "drop_ratio_pct": 97.0,
+        "pass_ratio_pct": 3.0,
+        "effective_drop_mpps": 24.25,
+        "xdp_cycles_per_drop": 42.0,
+        "iptables_cycles_per_drop": 2040.0,
+        "cycle_savings_factor": 48.57,
+        "sk_buff_slab_saved_gb_per_sec": 6.208,
+        "verdict": "XDP_SHIELD_HOLDING"
+      }
+    },
+    {
+      "id": "syn_40mpps_extreme_flood",
+      "input": {
+        "incoming_syn_mpps": 40.0,
+        "refill_rate_mpps": 0.5,
+        "burst_tokens_millions": 0.25,
+        "window_seconds": 1.0,
+        "cpu_ghz": 3.0
+      },
+      "expected": {
+        "total_syn_packets_m": 40.0,
+        "available_tokens_m": 0.75,
+        "passed_packets_m": 0.75,
+        "dropped_packets_m": 39.25,
+        "drop_ratio_pct": 98.13,
+        "pass_ratio_pct": 1.88,
+        "effective_drop_mpps": 39.25,
+        "xdp_cycles_per_drop": 42.0,
+        "iptables_cycles_per_drop": 2040.0,
+        "cycle_savings_factor": 48.57,
+        "sk_buff_slab_saved_gb_per_sec": 10.048,
+        "verdict": "XDP_SHIELD_HOLDING"
+      }
+    },
+    {
+      "id": "nominal_04mpps_pass_through",
+      "input": {
+        "incoming_syn_mpps": 0.4,
+        "refill_rate_mpps": 0.5,
+        "burst_tokens_millions": 0.25,
+        "window_seconds": 1.0,
+        "cpu_ghz": 3.0
+      },
+      "expected": {
+        "total_syn_packets_m": 0.4,
+        "available_tokens_m": 0.75,
+        "passed_packets_m": 0.4,
+        "dropped_packets_m": 0.0,
+        "drop_ratio_pct": 0.0,
+        "pass_ratio_pct": 100.0,
+        "effective_drop_mpps": 0.0,
+        "xdp_cycles_per_drop": 42.0,
+        "iptables_cycles_per_drop": 2040.0,
+        "cycle_savings_factor": 48.57,
+        "sk_buff_slab_saved_gb_per_sec": 0.0,
+        "verdict": "NOMINAL_PASS_THROUGH"
+      }
+    },
+    {
+      "id": "sustained_10s_400gbe_flood",
+      "input": {
+        "incoming_syn_mpps": 120.0,
+        "refill_rate_mpps": 1.0,
+        "burst_tokens_millions": 0.5,
+        "window_seconds": 10.0,
+        "cpu_ghz": 3.5
+      },
+      "expected": {
+        "total_syn_packets_m": 1200.0,
+        "available_tokens_m": 10.5,
+        "passed_packets_m": 10.5,
+        "dropped_packets_m": 1189.5,
+        "drop_ratio_pct": 99.13,
+        "pass_ratio_pct": 0.88,
+        "effective_drop_mpps": 118.95,
+        "xdp_cycles_per_drop": 49.0,
+        "iptables_cycles_per_drop": 2380.0,
+        "cycle_savings_factor": 48.57,
+        "sk_buff_slab_saved_gb_per_sec": 30.451,
+        "verdict": "XDP_SHIELD_HOLDING"
+      }
+    }
+  ],
+  "xdp_ddos_vectors": [
+    {
+      "id": "syn_25m_100gbe",
+      "input": {
+        "attack_pps_millions": 25.0,
+        "legitimate_pps_millions": 0.85,
+        "attack_vector": "syn_flood",
+        "nic_speed_gbps": 100,
+        "cpu_cores": 16
+      },
+      "expected": {
+        "wire_rate_max_mpps": 148.81,
+        "xdp_vs_iptables_capacity_ratio": 100.96,
+        "xdp_status": "NOMINAL",
+        "xdp_ns_per_packet": 14.0,
+        "xdp_pod_cpu_pct": 0.0,
+        "xdp_legit_delivery_pct": 100.0,
+        "tc_status": "NOMINAL",
+        "ipt_status": "COLLAPSED",
+        "ipt_collapse_mpps": 1.47,
+        "ipt_pod_cpu_pct": 97.4,
+        "envoy_status": "COLLAPSED"
+      }
+    },
+    {
+      "id": "syn_40m_400gbe",
+      "input": {
+        "attack_pps_millions": 40.0,
+        "legitimate_pps_millions": 1.0,
+        "attack_vector": "syn_flood",
+        "nic_speed_gbps": 400,
+        "cpu_cores": 16
+      },
+      "expected": {
+        "wire_rate_max_mpps": 595.24,
+        "xdp_vs_iptables_capacity_ratio": 176.72,
+        "xdp_status": "NOMINAL",
+        "xdp_ns_per_packet": 14.0,
+        "xdp_pod_cpu_pct": 0.0,
+        "xdp_legit_delivery_pct": 100.0,
+        "tc_status": "DEGRADED",
+        "ipt_status": "COLLAPSED",
+        "ipt_collapse_mpps": 1.47,
+        "ipt_pod_cpu_pct": 97.4,
+        "envoy_status": "COLLAPSED"
+      }
+    },
+    {
+      "id": "h2_reset_15m_100gbe",
+      "input": {
+        "attack_pps_millions": 15.0,
+        "legitimate_pps_millions": 0.85,
+        "attack_vector": "http2_rapid_reset",
+        "nic_speed_gbps": 100,
+        "cpu_cores": 16
+      },
+      "expected": {
+        "wire_rate_max_mpps": 84.46,
+        "xdp_vs_iptables_capacity_ratio": 73.22,
+        "xdp_status": "NOMINAL",
+        "xdp_ns_per_packet": 19.5,
+        "xdp_pod_cpu_pct": 0.0,
+        "xdp_legit_delivery_pct": 100.0,
+        "tc_status": "NOMINAL",
+        "ipt_status": "COLLAPSED",
+        "ipt_collapse_mpps": 1.15,
+        "ipt_pod_cpu_pct": 97.4,
+        "envoy_status": "COLLAPSED"
+      }
+    },
+    {
+      "id": "syn_25m_10gbe_wirecap",
+      "input": {
+        "attack_pps_millions": 25.0,
+        "legitimate_pps_millions": 0.85,
+        "attack_vector": "syn_flood",
+        "nic_speed_gbps": 10,
+        "cpu_cores": 16
+      },
+      "expected": {
+        "wire_rate_max_mpps": 14.88,
+        "xdp_vs_iptables_capacity_ratio": 10.1,
+        "xdp_status": "COLLAPSED",
+        "xdp_ns_per_packet": 14.0,
+        "xdp_pod_cpu_pct": 7.4,
+        "xdp_legit_delivery_pct": 23.85,
+        "tc_status": "COLLAPSED",
+        "ipt_status": "COLLAPSED",
+        "ipt_collapse_mpps": 1.47,
+        "ipt_pod_cpu_pct": 97.4,
+        "envoy_status": "COLLAPSED"
+      }
+    }
+  ],
+  "bpf_verifier_vectors": [
+    {
+      "id": "xdp_syn_drop_safe",
+      "program_name": "xdp_syn_shield.bpf.c",
+      "expected": {
+        "verdict": "PASS",
+        "program_section": "xdp",
+        "stack_bytes_used": 32,
+        "max_stack_bytes": 512,
+        "estimated_insns": 82,
+        "violation_codes": []
+      }
+    },
+    {
+      "id": "sk_msg_sockmap_safe",
+      "program_name": "cilium_sockmap_fastpath.bpf.c",
+      "expected": {
+        "verdict": "PASS",
+        "program_section": "sk_msg",
+        "stack_bytes_used": 32,
+        "max_stack_bytes": 512,
+        "estimated_insns": 56,
+        "violation_codes": []
+      }
+    },
+    {
+      "id": "null_deref_bug",
+      "program_name": "unsafe_null_deref.bpf.c",
+      "expected": {
+        "verdict": "REJECT",
+        "program_section": "xdp",
+        "stack_bytes_used": 32,
+        "max_stack_bytes": 512,
+        "estimated_insns": 54,
+        "violation_codes": [
+          "BPF_MAP_NULL_DEREF"
+        ]
+      }
+    },
+    {
+      "id": "stack_overflow_640b",
+      "program_name": "unsafe_stack_640b.bpf.c",
+      "expected": {
+        "verdict": "REJECT",
+        "program_section": "xdp",
+        "stack_bytes_used": 672,
+        "max_stack_bytes": 512,
+        "estimated_insns": 50,
+        "violation_codes": [
+          "BPF_STACK_OVERFLOW"
+        ]
+      }
+    },
+    {
+      "id": "unbounded_loop_bug",
+      "program_name": "unsafe_unbounded_loop.bpf.c",
+      "expected": {
+        "verdict": "REJECT",
+        "program_section": "xdp",
+        "stack_bytes_used": 24,
+        "max_stack_bytes": 512,
+        "estimated_insns": 56,
+        "violation_codes": [
+          "BPF_UNBOUNDED_LOOP"
+        ]
+      }
+    }
+  ],
+  "maglev_wireguard_vectors": [
+    {
+      "id": "maglev_12pods_1drain_1021",
+      "input": {
+        "backend_pods": 12,
+        "failed_backend_count": 1,
+        "table_size": 1021,
+        "active_flows": 10000,
+        "cpu_cores": 16,
+        "mtu_bytes": 1500,
+        "encryption_mode": "cilium_wireguard"
+      },
+      "expected": {
+        "healthy_backends_after": 11,
+        "maglev_disrupted_flows": 1161,
+        "maglev_disruption_pct": 11.61,
+        "modulo_disrupted_flows": 9147,
+        "modulo_disruption_pct": 91.47,
+        "disruption_reduction_factor": 7.88,
+        "maglev_max_load_skew_pct": 0.08,
+        "wireguard_gbps_core": 10.8,
+        "mtls_gbps_core": 3.1,
+        "wireguard_vs_mtls_p99_speedup": 12.57
+      }
+    },
+    {
+      "id": "maglev_16pods_1drain_2039_jumbo",
+      "input": {
+        "backend_pods": 16,
+        "failed_backend_count": 1,
+        "table_size": 2039,
+        "active_flows": 10000,
+        "cpu_cores": 32,
+        "mtu_bytes": 9000,
+        "encryption_mode": "cilium_wireguard"
+      },
+      "expected": {
+        "healthy_backends_after": 15,
+        "maglev_disrupted_flows": 814,
+        "maglev_disruption_pct": 8.14,
+        "modulo_disrupted_flows": 9422,
+        "modulo_disruption_pct": 94.22,
+        "disruption_reduction_factor": 11.57,
+        "maglev_max_load_skew_pct": 0.05,
+        "wireguard_gbps_core": 17.4,
+        "mtls_gbps_core": 4.9,
+        "wireguard_vs_mtls_p99_speedup": 12.0
+      }
+    },
+    {
+      "id": "maglev_12pods_0drain_steady",
+      "input": {
+        "backend_pods": 12,
+        "failed_backend_count": 0,
+        "table_size": 1021,
+        "active_flows": 10000,
+        "cpu_cores": 16,
+        "mtu_bytes": 1500,
+        "encryption_mode": "cilium_wireguard"
+      },
+      "expected": {
+        "healthy_backends_after": 12,
+        "maglev_disrupted_flows": 0,
+        "maglev_disruption_pct": 0.0,
+        "modulo_disrupted_flows": 0,
+        "modulo_disruption_pct": 0.0,
+        "disruption_reduction_factor": 1.0,
+        "maglev_max_load_skew_pct": 0.09,
+        "wireguard_gbps_core": 10.8,
+        "mtls_gbps_core": 3.1,
+        "wireguard_vs_mtls_p99_speedup": 12.57
+      }
+    }
+  ],
+  "tetragon_audit_vectors": [
+    {
+      "id": "enforce_sigkill_hardened",
+      "policy": {
+        "enforcement_mode": "enforce_sigkill",
+        "block_shell_spawn": true,
+        "block_sensitive_files": true,
+        "block_non_allowlisted_egress": true,
+        "block_ptrace": true
+      },
+      "expected": {
+        "zero_trust_posture_score": 100,
+        "compliance_grade": "HARDENED",
+        "threats_blocked_in_kernel": 5,
+        "threats_leaked": 0
+      }
+    },
+    {
+      "id": "audit_only_exposed",
+      "policy": {
+        "enforcement_mode": "audit_only",
+        "block_shell_spawn": true,
+        "block_sensitive_files": true,
+        "block_non_allowlisted_egress": true,
+        "block_ptrace": true
+      },
+      "expected": {
+        "zero_trust_posture_score": 40,
+        "compliance_grade": "EXPOSED",
+        "threats_blocked_in_kernel": 0,
+        "threats_leaked": 5
+      }
+    }
+  ]
+}

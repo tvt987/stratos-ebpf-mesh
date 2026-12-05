@@ -607,13 +607,10 @@ describe("Cilium Kernel WireGuard & eBPF Maglev L4 Consistent Hashing (v3.0)", (
     }
   });
 
-  it("uses React.lazy + Suspense code-splitting for heavy workbench panels in App.tsx", () => {
+  it("uses Wave 11 React.lazy + Suspense code-splitting for 3D stage and single deferred DeepWorkbench chunk", () => {
     expect(appSrc).toContain("lazy(");
     expect(appSrc).toContain("<Suspense");
     expect(appSrc).toContain('import("./components/KernelPipeline3D")');
-    expect(appSrc).toContain('import("./components/VerifierLab")');
-    expect(appSrc).toContain('import("./components/PolicyAndExportPanel")');
-    expect(appSrc).toContain('import("./components/TetragonGuardLab")');
-    expect(appSrc).toContain('import("./components/MaglevWireGuardLab")');
+    expect(appSrc).toContain('import("./components/DeepWorkbench")');
   });
 });
