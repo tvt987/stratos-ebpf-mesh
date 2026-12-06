@@ -18,6 +18,7 @@ import type { DeepModuleId } from "./components/DeepWorkbench";
 
 const KernelPipeline3D = lazy(() => import("./components/KernelPipeline3D"));
 const DeepWorkbench = lazy(() => import("./components/DeepWorkbench"));
+const ProjectDocsDrawer = lazy(() => import("./components/ProjectDocsDrawer"));
 
 const DEEP_MODULES: readonly DeepModuleId[] = [
   "datapath",
@@ -66,6 +67,7 @@ export const App: React.FC = () => {
   const [zoomStepSeq, setZoomStepSeq] = useState<number>(0);
   const [zoomStepDir, setZoomStepDir] = useState<number>(0);
   const [showShortcuts, setShowShortcuts] = useState<boolean>(false);
+  const [docsOpen, setDocsOpen] = useState<boolean>(false);
   const [activeDeepModule, setActiveDeepModule] = useState<DeepModuleId>("datapath");
   const [labDrawerOpen, setLabDrawerOpen] = useState<boolean>(false);
   const [deepChunkArmed, setDeepChunkArmed] = useState<boolean>(false);
@@ -128,6 +130,12 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
+      if (docsOpen) {
+        if (ev.key === "Escape") {
+          setDocsOpen(false);
+        }
+        return;
+      }
       const action = matchStudioShortcut(ev, DEEP_MODULES.length);
       if (!action) return;
       switch (action.type) {
@@ -160,12 +168,13 @@ export const App: React.FC = () => {
         case "closeShortcuts":
           setShowShortcuts(false);
           setLabDrawerOpen(false);
+          setDocsOpen(false);
           break;
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleResetCamera]);
+  }, [handleResetCamera, docsOpen]);
 
   const meshData = useMemo(
     () =>
@@ -245,6 +254,9 @@ export const App: React.FC = () => {
       setLastEventNote("Legacy iptables + Envoy Detour Active (2.41 ms P99)");
     } else if (id === "pod_terminals") {
       triggerLaunchSynFlood();
+    } else if (id === "kernel_engineer") {
+      setCameraPreset("hero");
+      setLastEventNote("Kernel Systems Engineer // Live eBPF Verifier & XDP_RX_RING Console");
     }
   }, [triggerLaunchSynFlood]);
 
@@ -284,6 +296,32 @@ export const App: React.FC = () => {
             {floodActive ? `${t.floodActivePrefix} ${attackPps.toFixed(0)}M` : t.ingressNominal}
           </span>
           <span className="status-chip cyan">{t.parityBadge}</span>
+
+          <button
+            type="button"
+            className={`docs-launcher-btn mono ${docsOpen ? "active" : ""}`}
+            data-testid="project-docs-launcher"
+            aria-haspopup="dialog"
+            aria-expanded={docsOpen}
+            onClick={() => setDocsOpen(true)}
+          >
+            <svg
+              className="docs-launcher-icon"
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M3 2h7l3 3v9H3V2zm6.5 1v2.5H12M5 7h6M5 9.5h6M5 12h4"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="square"
+              />
+            </svg>
+            <span>{locale === "vi" ? "TÀI LIỆU" : "DOCS & TECH"}</span>
+          </button>
 
           <div className="lang-toggle" role="group" aria-label="Language switcher">
             <button
@@ -339,6 +377,7 @@ export const App: React.FC = () => {
                 onTogglePause={() => setIsScenePaused((prev) => !prev)}
                 onZoomStep={handleZoomStep}
                 onResetCamera={handleResetCamera}
+                onActivityPhaseChange={(_phaseId, note) => setLastEventNote(note)}
               />
             </Suspense>
           </div>
@@ -757,6 +796,15 @@ export const App: React.FC = () => {
             </span>
           </div>
         </aside>
+      )}
+      {docsOpen && (
+        <Suspense fallback={null}>
+          <ProjectDocsDrawer
+            open={docsOpen}
+            onClose={() => setDocsOpen(false)}
+            locale={locale}
+          />
+        </Suspense>
       )}
     </div>
   );

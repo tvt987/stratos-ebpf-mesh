@@ -36,6 +36,18 @@ import {
   type CalloutAnchor,
   type ProjectedCalloutPin,
 } from "../graphics/spatialToolsOverlay";
+import { createLivingKernelWorld } from "../graphics/livingKernelActors";
+import {
+  KERNEL_ACTIVITY_PHASES,
+  computeKernelChoreographyFrame,
+  createKernelDirectorState,
+  getKernelPhaseSpec,
+  selectKernelPhase,
+  stepKernelDirector,
+  toggleKernelAutoCycle,
+  type KernelActivityPhaseId,
+  type KernelDirectorState,
+} from "../engines/kernelActivityDirector";
 
 export type CameraPreset = "hero" | "xdp_cutaway" | "sockmap_macro" | "top_down";
 export type StudioLightingPreset = "obsidian" | "noon" | "dusk";
@@ -44,7 +56,8 @@ export type PickableHardwareId =
   | "xdp_prism"
   | "sockmap_bridge"
   | "legacy_labyrinth"
-  | "pod_terminals";
+  | "pod_terminals"
+  | "kernel_engineer";
 
 export interface KernelPipeline3DProps {
   mode: MeshMode;
@@ -67,6 +80,7 @@ export interface KernelPipeline3DProps {
   onZoomStep: (dir: number) => void;
   onResetCamera: () => void;
   onFpsReport?: (fps: number, cpuMs: number, tier: RenderTier) => void;
+  onActivityPhaseChange?: (phaseId: KernelActivityPhaseId, statusNote: string) => void;
 }
 
 const CAMERA_POSES: Record<
@@ -207,6 +221,14 @@ function buildDynamicAnchors(
       badge: isEbpf ? "PROTECTED" : "SATURATED",
       accent: isEbpf ? "lime" : "crimson",
     },
+    kernel_engineer: {
+      id: "kernel_engineer",
+      worldPos: [-5.1, 1.85, 6.45],
+      title: "Kernel Systems Engineer",
+      subtitle: "eBPF Verifier & XDP_RX_RING Live Console",
+      badge: "LIVE OPS",
+      accent: "cyan",
+    },
   };
 }
 
@@ -231,6 +253,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
   onZoomStep,
   onResetCamera,
   onFpsReport,
+  onActivityPhaseChange,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const fpsBadgeRef = useRef<HTMLSpanElement | null>(null);
@@ -243,6 +266,31 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
 
   const [hoveredPin, setHoveredPin] = useState<ProjectedCalloutPin | null>(null);
   const [webglUnavailable, setWebglUnavailable] = useState<boolean>(false);
+  const [activePhase, setActivePhase] = useState<KernelActivityPhaseId>("ebpf_verify");
+  const [autoCycle, setAutoCycle] = useState<boolean>(true);
+
+  const directorStateRef = useRef<KernelDirectorState>(
+    createKernelDirectorState("ebpf_verify", true),
+  );
+
+  const handleSelectPhase = (phaseId: KernelActivityPhaseId) => {
+    const nextState = selectKernelPhase(directorStateRef.current, phaseId);
+    directorStateRef.current = nextState;
+    setActivePhase(nextState.activePhase);
+    setAutoCycle(nextState.autoCycle);
+    const spec = getKernelPhaseSpec(phaseId);
+    const statusText = locale === "vi" ? spec.statusVi : spec.statusEn;
+    onActivityPhaseChange?.(phaseId, statusText);
+    if (livePropsRef.current.isPaused) {
+      runtimeRef.current?.renderImmediate();
+    }
+  };
+
+  const handleToggleAutoCycle = () => {
+    const nextState = toggleKernelAutoCycle(directorStateRef.current);
+    directorStateRef.current = nextState;
+    setAutoCycle(nextState.autoCycle);
+  };
 
   const hoveredIdRef = useRef<PickableHardwareId | null>(null);
   const anchorsRef = useRef<Record<PickableHardwareId, CalloutAnchor>>(
@@ -1165,6 +1213,13 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       vel: new THREE.Vector3(),
     }));
 
+    // 8B. Wave 18 Living World: 3D Kernel Systems Engineer, Verifier Console, XDP Gate & AF_XDP Rail
+    const livingWorld = createLivingKernelWorld({ isSwiftShader: isSw });
+    scene.add(livingWorld.root);
+    for (const mesh of livingWorld.pickableEngineerMeshes) {
+      tagPickable(mesh, "kernel_engineer");
+    }
+
     // 9. Lighting Sync (Dirty-Checked PMREM + Shadows)
     let appliedLighting: StudioLightingPreset | null = null;
     const applyLightingPreset = (preset: StudioLightingPreset) => {
@@ -1409,64 +1464,93 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       const isEbpf = st.mode === "ebpf_sockmap";
       applyLightingPreset(st.lightingPreset);
 
+      // Step Wave 18 Living World Activity Director (Zero per-frame React setState!)
+      const prevPhase = directorStateRef.current.activePhase;
+      const nextDirector = stepKernelDirector(directorStateRef.current, dt);
+      directorStateRef.current = nextDirector;
+      if (nextDirector.activePhase !== prevPhase) {
+        setActivePhase(nextDirector.activePhase);
+      }
+      const choreo = computeKernelChoreographyFrame(nextDirector, elapsedSec, {
+        floodActive: st.floodActive,
+        isEbpfMode: isEbpf,
+      });
+      livingWorld.update(dt, elapsedSec, choreo, isEbpf);
+
       computeCameraGoal(st.cameraPreset, goalPos, goalLook);
       const camAlpha = dampFactor(isSw ? 12.0 : 6.5, Math.max(dt, 0.016));
       camera.position.lerp(goalPos, camAlpha);
       currentLook.lerp(goalLook, camAlpha);
       camera.lookAt(currentLook);
 
+      const isDropPhase = choreo.activePhase === "xdp_40m_drop";
+      const isBypassPhase = choreo.activePhase === "af_xdp_bypass";
+      const effectiveFlood = st.floodActive || isDropPhase;
+      const effectiveAttackPps = isDropPhase
+        ? Math.max(st.attackPpsMillions, 40.0)
+        : st.attackPpsMillions;
+
       xdpPrismShaderMat.uniforms.uTime.value = elapsedSec;
       xdpPrismShaderMat.uniforms.uActive.value = isEbpf ? 1.0 : 0.14;
-      xdpPrismShaderMat.uniforms.uFloodIntensity.value = st.floodActive
-        ? 0.45 + (st.attackPpsMillions / 40.0) * 0.95
-        : 0.12;
+      xdpPrismShaderMat.uniforms.uFloodIntensity.value = effectiveFlood
+        ? 0.45 + (effectiveAttackPps / 40.0) * 0.95 + choreo.xdpShieldPower * 0.25
+        : 0.12 + choreo.xdpShieldPower * 0.35;
       xdpPrismMesh.position.y = isEbpf ? 1.85 : 0.72;
       xdpPrismMesh.scale.y = isEbpf ? 0.82 : 0.24;
 
       sockmapBeamMat.uniforms.uTime.value = elapsedSec;
       sockmapBeamMat.uniforms.uMode.value = isEbpf ? 0.0 : 1.0;
-      sockmapBeamMat.uniforms.uSpeed.value = isEbpf ? 2.0 : 0.45;
-      sockmapBeamMat.uniforms.uIntensity.value = isEbpf ? 1.2 : 0.22;
+      sockmapBeamMat.uniforms.uSpeed.value = isEbpf ? 1.8 + choreo.afXdpRailSpeed * 0.65 : 0.45;
+      sockmapBeamMat.uniforms.uIntensity.value = isEbpf
+        ? 1.1 + choreo.afXdpRailGlow * 0.45
+        : 0.22;
 
       nicFiberBeamMat.uniforms.uTime.value = elapsedSec;
-      nicFiberBeamMat.uniforms.uMode.value = st.floodActive ? 3.0 : 0.0;
-      nicFiberBeamMat.uniforms.uSpeed.value = st.floodActive ? 2.6 : 1.4;
-      nicFiberBeamMat.uniforms.uIntensity.value = st.floodActive ? 1.25 : 0.95;
+      nicFiberBeamMat.uniforms.uMode.value = effectiveFlood ? 3.0 : 0.0;
+      nicFiberBeamMat.uniforms.uSpeed.value = effectiveFlood ? 2.6 : 1.4;
+      nicFiberBeamMat.uniforms.uIntensity.value = effectiveFlood ? 1.25 : 0.95;
 
       sidecarSpiralBeamMat.uniforms.uTime.value = elapsedSec;
-      sidecarSpiralBeamMat.uniforms.uMode.value = !isEbpf && st.floodActive ? 3.0 : 2.0;
+      sidecarSpiralBeamMat.uniforms.uMode.value = !isEbpf && effectiveFlood ? 3.0 : 2.0;
       sidecarSpiralBeamMat.uniforms.uSpeed.value = isEbpf ? 0.25 : 1.15;
       sidecarSpiralBeamMat.uniforms.uIntensity.value = isEbpf ? 0.18 : 1.2;
 
       bpfRingBufMat.uniforms.uTime.value = elapsedSec;
       bpfRingBufMat.uniforms.uIsEbpf.value = isEbpf ? 1.0 : 0.0;
-      bpfRingBufMat.uniforms.uLoadFactor.value = st.floodActive ? 0.95 : 0.35;
+      bpfRingBufMat.uniforms.uLoadFactor.value = Math.max(
+        effectiveFlood ? 0.95 : 0.35,
+        choreo.verifierBeamIntensity * 0.95,
+      );
 
       nicRingBufMat.uniforms.uTime.value = elapsedSec * 1.4;
       nicRingBufMat.uniforms.uIsEbpf.value = isEbpf ? 1.0 : 0.2;
-      nicRingBufMat.uniforms.uLoadFactor.value = st.floodActive ? 0.9 : 0.25;
+      nicRingBufMat.uniforms.uLoadFactor.value = effectiveFlood ? 0.92 : 0.3;
 
-      dmaRingCollar.rotation.x += dt * (st.floodActive ? 2.4 : 0.9);
-      baffleMat.emissiveIntensity = isEbpf ? 0.08 : st.floodActive ? 0.85 : 0.45;
-      envoyMat.emissiveIntensity = isEbpf ? 0.08 : st.floodActive ? 0.95 : 0.5;
+      dmaRingCollar.rotation.x += dt * (effectiveFlood ? 2.6 : 1.0);
+      baffleMat.emissiveIntensity = isEbpf ? 0.08 : effectiveFlood ? 0.85 : 0.45;
+      envoyMat.emissiveIntensity = isEbpf ? 0.08 : effectiveFlood ? 0.95 : 0.5;
       envoyCanisters[0].position.y = -1.24 + (isEbpf ? 0 : Math.sin(elapsedSec * 4.2) * 0.06);
       envoyCanisters[1].position.y = -1.24 + (isEbpf ? 0 : Math.cos(elapsedSec * 4.2) * 0.06);
 
-      if (!isEbpf && st.floodActive) {
+      if (!isEbpf && effectiveFlood) {
         podLedMat.color.setHex(0xf43f5e);
         podLedMat.emissive.setHex(0xe11d48);
         podLedMat.emissiveIntensity = 1.2 + 0.75 * Math.sin(elapsedSec * 9.0);
       } else if (isEbpf) {
-        podLedMat.color.setHex(0x84cc16);
-        podLedMat.emissive.setHex(0x84cc16);
-        podLedMat.emissiveIntensity = 1.1 + 0.25 * Math.sin(elapsedSec * 2.5);
+        podLedMat.color.setHex(isBypassPhase ? 0x22d3ee : 0x84cc16);
+        podLedMat.emissive.setHex(isBypassPhase ? 0x06b6d4 : 0x84cc16);
+        podLedMat.emissiveIntensity = 1.1 + 0.35 * Math.sin(elapsedSec * 2.5);
       } else {
         podLedMat.color.setHex(0xa855f7);
         podLedMat.emissive.setHex(0x9333ea);
         podLedMat.emissiveIntensity = 0.95;
       }
 
-      const legitSpeedScale = isEbpf ? 1.3 : st.floodActive ? 0.28 : 0.52;
+      const legitSpeedScale = isEbpf
+        ? 1.15 + choreo.afXdpRailSpeed * 0.42
+        : effectiveFlood
+          ? 0.28
+          : 0.52;
       for (let i = 0; i < LEGIT_COUNT; i += 1) {
         const p = legitPackets[i];
         p.progress += dt * p.speed * legitSpeedScale;
@@ -1492,10 +1576,10 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       }
       legitInst.instanceMatrix.needsUpdate = true;
 
-      const activeAttacks = st.floodActive
-        ? Math.min(ATTACK_COUNT, Math.max(18, Math.round((st.attackPpsMillions / 40.0) * ATTACK_COUNT)))
+      const activeAttacks = effectiveFlood
+        ? Math.min(ATTACK_COUNT, Math.max(24, Math.round((effectiveAttackPps / 40.0) * ATTACK_COUNT)))
         : 0;
-      const floodSpeedMult = 1.0 + (st.attackPpsMillions / 40.0) * 0.95;
+      const floodSpeedMult = 1.0 + (effectiveAttackPps / 40.0) * 0.95;
 
       for (let i = 0; i < ATTACK_COUNT; i += 1) {
         const p = attackPackets[i];
@@ -1561,14 +1645,14 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       }
       attackInst.instanceMatrix.needsUpdate = true;
 
-      if (st.floodActive && isEbpf) {
-        packetsDroppedAccum += st.attackPpsMillions * dt;
+      if (effectiveFlood && isEbpf) {
+        packetsDroppedAccum += effectiveAttackPps * dt;
       }
       if (dropCounterRef.current) {
-        const txt = st.floodActive
+        const txt = effectiveFlood
           ? isEbpf
-            ? `XDP_DROP ${st.attackPpsMillions.toFixed(1)}M/s · ${packetsDroppedAccum.toFixed(0)}M`
-            : `IPTABLES OVERLOAD · ${st.attackPpsMillions.toFixed(1)}M/s`
+            ? `XDP_DROP ${effectiveAttackPps.toFixed(1)}M/s · ${packetsDroppedAccum.toFixed(0)}M`
+            : `IPTABLES OVERLOAD · ${effectiveAttackPps.toFixed(1)}M/s`
           : `LINE STEADY · ${st.nicSpeedGbps}GbE`;
         if (dropCounterRef.current.textContent !== txt) {
           dropCounterRef.current.textContent = txt;
@@ -1587,6 +1671,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       domEl.removeEventListener("wheel", onWheel);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      livingWorld.dispose();
       runtime.dispose();
     };
   }, []);
@@ -1684,42 +1769,90 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
         </div>
       )}
 
-      {/* Slim Non-Blocking Bottom Bar (Live Drop Counter + Compact Legend + Ctrl+Scroll Hint) */}
+      {/* Slim Non-Blocking Bottom HUD Stack: Telemetry Row + Wave 18 Living Pipeline Director Bar */}
       <div className="stage-overlay-bottom">
-        <div className="hud-pill mono stage-drop-pill">
-          <span className={`pulse-dot ${floodActive ? (mode === "ebpf_sockmap" ? "lime" : "crimson") : "cyan"}`} />
-          <span ref={dropCounterRef}>
-            {floodActive
-              ? mode === "ebpf_sockmap"
-                ? `XDP_DROP ${attackPpsMillions.toFixed(1)}M/s`
-                : `IPTABLES OVERLOAD · ${attackPpsMillions.toFixed(1)}M/s`
-              : `LINE STEADY · ${nicSpeedGbps}GbE`}
-          </span>
+        <div className="stage-bottom-telemetry-row">
+          <div className="hud-pill mono stage-drop-pill">
+            <span className={`pulse-dot ${floodActive ? (mode === "ebpf_sockmap" ? "lime" : "crimson") : "cyan"}`} />
+            <span ref={dropCounterRef}>
+              {floodActive
+                ? mode === "ebpf_sockmap"
+                  ? `XDP_DROP ${attackPpsMillions.toFixed(1)}M/s`
+                  : `IPTABLES OVERLOAD · ${attackPpsMillions.toFixed(1)}M/s`
+                : `LINE STEADY · ${nicSpeedGbps}GbE`}
+            </span>
+          </div>
+
+          <div className="stage-micro-legend mono">
+            <span className="legend-dot-item">
+              <i className="swatch-lime" />
+              {t.scene.legendXdp}
+            </span>
+            <span className="legend-dot-item">
+              <i className="swatch-copper" />
+              {t.scene.legendCopper}
+            </span>
+            <span className="legend-dot-item">
+              <i className="swatch-crimson" />
+              {t.scene.legendAttack}
+            </span>
+            <span className="legend-dot-item">
+              <i className="swatch-violet" />
+              {t.scene.legendSidecar}
+            </span>
+            <span className="legend-hint-sep">{t.scene.ctrlZoomHint}</span>
+          </div>
         </div>
 
-        <div className="stage-micro-legend mono">
-          <span className="legend-dot-item">
-            <i className="swatch-lime" />
-            {t.scene.legendXdp}
+        <div
+          className="living-pipeline-bar"
+          role="toolbar"
+          aria-label={locale === "vi" ? "Điều phối hoạt cảnh Kernel eBPF" : "eBPF Kernel Living Pipeline Bar"}
+        >
+          <span className="living-bar-tag mono">
+            <span className={`pulse-dot accent-${getKernelPhaseSpec(activePhase).accent}`} />
+            {t.living.barLabel}
           </span>
-          <span className="legend-dot-item">
-            <i className="swatch-copper" />
-            {t.scene.legendCopper}
+
+          <div className="living-phase-group">
+            {KERNEL_ACTIVITY_PHASES.map((phase) => {
+              const isSelected = activePhase === phase.id;
+              const label = locale === "vi" ? phase.labelVi : phase.labelEn;
+              return (
+                <button
+                  key={phase.id}
+                  type="button"
+                  className={`living-phase-btn mono accent-${phase.accent} ${isSelected ? "active" : ""}`}
+                  aria-pressed={isSelected}
+                  onClick={() => handleSelectPhase(phase.id)}
+                  title={locale === "vi" ? phase.statusVi : phase.statusEn}
+                >
+                  <span className="living-step-code">{phase.stepCode}</span>
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className={`living-auto-btn mono ${autoCycle ? "active" : ""}`}
+            aria-pressed={autoCycle}
+            onClick={handleToggleAutoCycle}
+          >
+            {autoCycle ? t.living.autoOn : t.living.autoOff}
+          </button>
+
+          <span className={`living-phase-telemetry mono accent-${getKernelPhaseSpec(activePhase).accent}`}>
+            {locale === "vi"
+              ? getKernelPhaseSpec(activePhase).telemetryTagVi
+              : getKernelPhaseSpec(activePhase).telemetryTagEn}
           </span>
-          <span className="legend-dot-item">
-            <i className="swatch-crimson" />
-            {t.scene.legendAttack}
-          </span>
-          <span className="legend-dot-item">
-            <i className="swatch-violet" />
-            {t.scene.legendSidecar}
-          </span>
-          <span className="legend-hint-sep">{t.scene.ctrlZoomHint}</span>
         </div>
       </div>
 
       <span className="sr-only" aria-live="polite">
-        {`${cameraPreset} ${lightingPreset} ${attackVector} ${p99Ms.toFixed(2)}ms`}
+        {`${cameraPreset} ${lightingPreset} ${attackVector} ${activePhase} ${p99Ms.toFixed(2)}ms`}
       </span>
     </div>
   );

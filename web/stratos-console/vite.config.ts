@@ -26,7 +26,8 @@ export default defineConfig({
           if (
             n.includes("/src/graphics/") ||
             n.includes("/src/components/KernelPipeline3D") ||
-            n.includes("/src/engines/datapathEngine")
+            n.includes("/src/engines/datapathEngine") ||
+            n.includes("/src/engines/kernelActivityDirector")
           ) {
             return "graphics-aaa";
           }

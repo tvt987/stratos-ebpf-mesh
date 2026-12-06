@@ -70,6 +70,14 @@ export interface UiDictionary {
     legendSidecar: string;
     ctrlZoomHint: string;
   };
+  living: {
+    barLabel: string;
+    autoOn: string;
+    autoOff: string;
+    engineerTitle: string;
+    engineerSub: string;
+    engineerBadge: string;
+  };
   waterfall: {
     titleWaterfall: string;
     titleMemory: string;
@@ -298,6 +306,14 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       legendSidecar: "Istio Trench",
       ctrlZoomHint: "Ctrl+Wheel Zoom",
     },
+    living: {
+      barLabel: "LIVE KERNEL",
+      autoOn: "AUTO: ON",
+      autoOff: "AUTO: OFF",
+      engineerTitle: "Kernel Systems Engineer",
+      engineerSub: "Live eBPF Verifier & XDP Ring-Buffer Console",
+      engineerBadge: "LIVE OPS",
+    },
     waterfall: {
       titleWaterfall: "P99 LATENCY WATERFALL // SOCKMAP VS SIDECAR",
       titleMemory: "CLUSTER RAM OVERHEAD // 10 TO 2,000 PODS",
@@ -523,6 +539,14 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       legendAttack: "SYN-Flood",
       legendSidecar: "Rãnh Istio",
       ctrlZoomHint: "Ctrl+Cuộn Zoom",
+    },
+    living: {
+      barLabel: "VẬN HÀNH",
+      autoOn: "TỰ ĐỘNG: BẬT",
+      autoOff: "TỰ ĐỘNG: TẮT",
+      engineerTitle: "Kỹ Sư Hệ Thống Kernel",
+      engineerSub: "Bảng Điều Khiển eBPF Verifier & XDP Ring-Buffer",
+      engineerBadge: "TRỰC TIẾP",
     },
     waterfall: {
       titleWaterfall: "PHÂN RÃ ĐỘ TRỄ P99 // SOCKMAP VS SIDECAR",
