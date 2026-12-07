@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { startTransition, useDeferredValue, useMemo, useState } from "react";
 import {
   type AttackVector,
   type MeshCompareResponse,
@@ -52,27 +52,34 @@ export const DeepWorkbench: React.FC<DeepWorkbenchProps> = ({
   const [burstTokensM, setBurstTokensM] = useState<number>(0.25);
   const [cpuGhz, setCpuGhz] = useState<number>(3.0);
 
+  const deferredAttackPps = useDeferredValue(attackPps);
+  const deferredAttackVector = useDeferredValue(attackVector);
+  const deferredNicSpeedGbps = useDeferredValue(nicSpeedGbps);
+  const deferredRefillMpps = useDeferredValue(refillMpps);
+  const deferredBurstTokensM = useDeferredValue(burstTokensM);
+  const deferredCpuGhz = useDeferredValue(cpuGhz);
+
   const cycleBudget = useMemo(
     () =>
       evaluateLayerCycleBudget({
-        attack_vector: attackVector,
-        nic_speed_gbps: nicSpeedGbps,
+        attack_vector: deferredAttackVector,
+        nic_speed_gbps: deferredNicSpeedGbps,
         cpu_cores: 16,
-        cpu_ghz: cpuGhz,
+        cpu_ghz: deferredCpuGhz,
       }),
-    [attackVector, nicSpeedGbps, cpuGhz],
+    [deferredAttackVector, deferredNicSpeedGbps, deferredCpuGhz],
   );
 
   const tokenBucket = useMemo(
     () =>
       evaluateXdpTokenBucket({
-        incoming_syn_mpps: floodActive ? attackPps : 0.4,
-        refill_rate_mpps: refillMpps,
-        burst_tokens_millions: burstTokensM,
+        incoming_syn_mpps: floodActive ? deferredAttackPps : 0.4,
+        refill_rate_mpps: deferredRefillMpps,
+        burst_tokens_millions: deferredBurstTokensM,
         window_seconds: 1.0,
-        cpu_ghz: cpuGhz,
+        cpu_ghz: deferredCpuGhz,
       }),
-    [floodActive, attackPps, refillMpps, burstTokensM, cpuGhz],
+    [floodActive, deferredAttackPps, deferredRefillMpps, deferredBurstTokensM, deferredCpuGhz],
   );
 
   const cyclesByLayer = useMemo(() => {
@@ -107,7 +114,7 @@ export const DeepWorkbench: React.FC<DeepWorkbenchProps> = ({
               role="tab"
               aria-selected={activeModule === item.id}
               className={`wb-tab-btn mono ${activeModule === item.id ? "active" : ""}`}
-              onClick={() => onSelectModule(item.id)}
+              onClick={() => startTransition(() => onSelectModule(item.id))}
             >
               {item.label}
             </button>

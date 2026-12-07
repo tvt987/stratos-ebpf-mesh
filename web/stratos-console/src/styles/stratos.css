@@ -296,9 +296,12 @@ pre,
 
 .stage-overlay-tr {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 4px;
   pointer-events: auto;
   margin-left: auto;
+  max-width: 100%;
 }
 
 .hud-pill {
@@ -334,6 +337,14 @@ pre,
   font-weight: 700;
   padding: 4px 8px;
   cursor: pointer;
+  white-space: nowrap;
+}
+
+.stage-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  letter-spacing: 0.03em;
 }
 
 .stage-icon-btn:hover {
@@ -343,7 +354,14 @@ pre,
 
 .stage-icon-btn.active {
   border-color: var(--ebpf-lime);
-  color: var(--ebpf-lime);
+  background: rgba(132, 204, 22, 0.16);
+  color: #bef264;
+}
+
+.stage-icon-btn.active-cyan {
+  border-color: var(--socket-cyan);
+  background: rgba(34, 211, 238, 0.18);
+  color: #67e8f9;
 }
 
 .stage-overlay-bottom {
@@ -364,6 +382,85 @@ pre,
   justify-content: space-between;
   align-items: center;
   gap: 6px;
+}
+
+/* Wave 19G Guided Tour Active Strip (Compact solid fill, zero blur, zero overlap) */
+.tour-active-strip {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px 10px;
+  background: rgba(8, 14, 24, 0.94);
+  border: 1px solid rgba(34, 211, 238, 0.65);
+  border-left: 3px solid var(--socket-cyan);
+  padding: 5px 8px;
+  max-width: 100%;
+}
+
+.tour-strip-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.tour-step-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #67e8f9;
+  white-space: nowrap;
+}
+
+.tour-stop-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.tour-stop-caption {
+  font-size: 10px;
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tour-strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tour-mini-btn {
+  appearance: none;
+  background: rgba(14, 22, 34, 0.94);
+  border: 1px solid var(--border-active);
+  color: var(--text-primary);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 3px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.tour-mini-btn:hover {
+  border-color: var(--socket-cyan);
+  color: #67e8f9;
+}
+
+.tour-mini-btn.exit:hover {
+  border-color: var(--xdp-crimson);
+  color: #fda4af;
 }
 
 /* Wave 18 Compact eBPF Kernel Living Pipeline Bar (ZERO backdrop-blur, ZERO overflow) */
@@ -1498,8 +1595,24 @@ input[type="range"].crimson-slider {
   .hud-pill-brand,
   .hud-pill-light,
   .living-bar-tag,
-  .living-phase-telemetry {
+  .living-phase-telemetry,
+  .tour-stop-caption {
     display: none;
+  }
+
+  .stage-icon-btn {
+    font-size: 9.5px;
+    padding: 3px 6px;
+  }
+
+  .tour-active-strip {
+    padding: 4px 6px;
+    gap: 4px;
+  }
+
+  .tour-stop-title {
+    font-size: 9.5px;
+    white-space: normal;
   }
 
   .living-pipeline-bar {

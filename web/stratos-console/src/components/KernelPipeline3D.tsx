@@ -48,6 +48,21 @@ import {
   type KernelActivityPhaseId,
   type KernelDirectorState,
 } from "../engines/kernelActivityDirector";
+import {
+  createEbpfAudioFoley,
+  type EbpfAudioFoleyController,
+} from "../engines/ebpfAudioFoley";
+import {
+  GUIDED_TOUR_STOPS,
+  cancelGuidedTour,
+  createGuidedTourState,
+  evaluateGuidedTourPoseInto,
+  getGuidedTourStop,
+  jumpGuidedTourStop,
+  startGuidedTour,
+  stepGuidedTour,
+  type GuidedTourState,
+} from "../engines/ebpfGuidedTour";
 
 export type CameraPreset = "hero" | "xdp_cutaway" | "sockmap_macro" | "top_down";
 export type StudioLightingPreset = "obsidian" | "noon" | "dusk";
@@ -70,6 +85,7 @@ export interface KernelPipeline3DProps {
   cameraPreset: CameraPreset;
   lightingPreset: StudioLightingPreset;
   isPaused: boolean;
+  docsOpen?: boolean;
   cameraResetSeq: number;
   zoomStepSeq: number;
   zoomStepDir: number;
@@ -243,6 +259,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
   cameraPreset,
   lightingPreset,
   isPaused,
+  docsOpen = false,
   cameraResetSeq,
   zoomStepSeq,
   zoomStepDir,
@@ -262,22 +279,37 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
   const snapCameraRef = useRef<((preset: CameraPreset) => void) | null>(null);
   const applyZoomRef = useRef<((dir: number) => void) | null>(null);
   const resetOrbitRef = useRef<(() => void) | null>(null);
+  const toggleTourRef = useRef<(() => void) | null>(null);
+  const stepTourRef = useRef<((delta: -1 | 1) => void) | null>(null);
+  const cancelTourRef = useRef<(() => void) | null>(null);
   const runtimeRef = useRef<StudioStageRuntime | null>(null);
+  const audioFoleyRef = useRef<EbpfAudioFoleyController | null>(null);
+  const prevModeRef = useRef<MeshMode>(mode);
 
   const [hoveredPin, setHoveredPin] = useState<ProjectedCalloutPin | null>(null);
   const [webglUnavailable, setWebglUnavailable] = useState<boolean>(false);
   const [activePhase, setActivePhase] = useState<KernelActivityPhaseId>("ebpf_verify");
   const [autoCycle, setAutoCycle] = useState<boolean>(true);
+  const [tourActive, setTourActive] = useState<boolean>(false);
+  const [tourStopIndex, setTourStopIndex] = useState<number>(0);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(false);
 
   const directorStateRef = useRef<KernelDirectorState>(
     createKernelDirectorState("ebpf_verify", true),
   );
+  const tourStateRef = useRef<GuidedTourState>(createGuidedTourState());
+  const localeRef = useRef<Locale>(locale);
+  const onActivityPhaseChangeRef = useRef(onActivityPhaseChange);
+  localeRef.current = locale;
+  onActivityPhaseChangeRef.current = onActivityPhaseChange;
 
   const handleSelectPhase = (phaseId: KernelActivityPhaseId) => {
+    cancelTourRef.current?.();
     const nextState = selectKernelPhase(directorStateRef.current, phaseId);
     directorStateRef.current = nextState;
     setActivePhase(nextState.activePhase);
     setAutoCycle(nextState.autoCycle);
+    audioFoleyRef.current?.triggerPhaseTransition(phaseId);
     const spec = getKernelPhaseSpec(phaseId);
     const statusText = locale === "vi" ? spec.statusVi : spec.statusEn;
     onActivityPhaseChange?.(phaseId, statusText);
@@ -290,6 +322,23 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     const nextState = toggleKernelAutoCycle(directorStateRef.current);
     directorStateRef.current = nextState;
     setAutoCycle(nextState.autoCycle);
+  };
+
+  const handleToggleTour = () => {
+    toggleTourRef.current?.();
+  };
+
+  const handleToggleSound = () => {
+    const next = audioFoleyRef.current?.toggle() ?? false;
+    setSoundEnabled(next);
+    if (next) {
+      audioFoleyRef.current?.updatePipelineLoad({
+        floodActive: livePropsRef.current.floodActive,
+        isEbpfMode: livePropsRef.current.mode === "ebpf_sockmap",
+        attackPpsMillions: livePropsRef.current.attackPpsMillions,
+        activePhase: directorStateRef.current.activePhase,
+      });
+    }
   };
 
   const hoveredIdRef = useRef<PickableHardwareId | null>(null);
@@ -329,6 +378,21 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       p99Ms,
     );
     runtimeRef.current?.setPaused(isPaused);
+    audioFoleyRef.current?.setScenePaused(isPaused);
+    audioFoleyRef.current?.updatePipelineLoad({
+      floodActive,
+      isEbpfMode: mode === "ebpf_sockmap",
+      attackPpsMillions,
+      activePhase: directorStateRef.current.activePhase,
+    });
+    if (prevModeRef.current !== mode) {
+      prevModeRef.current = mode;
+      if (mode === "ebpf_sockmap") {
+        audioFoleyRef.current?.triggerSockmapGlide(1.25);
+      } else {
+        audioFoleyRef.current?.triggerXdpDropTick(0.8, false);
+      }
+    }
     syncSceneRef.current?.();
   }, [
     mode,
@@ -342,6 +406,10 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     lightingPreset,
     isPaused,
   ]);
+
+  useEffect(() => {
+    audioFoleyRef.current?.setDocsOpen(docsOpen);
+  }, [docsOpen]);
 
   useEffect(() => {
     snapCameraRef.current?.(cameraPreset);
@@ -393,6 +461,13 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     }
     runtimeRef.current = runtime;
 
+    // Wave 19G: Opt-in procedural Web Audio controller (muted by default -> 0 AudioContext until click!)
+    const audioFoley = createEbpfAudioFoley();
+    audioFoleyRef.current = audioFoley;
+
+    // Wave 19G: Lazy discrete-GPU-only bloom (0 bytes fetched on SwiftShader & integrated GPUs)
+    void runtime.enableLazyDiscreteBloom({ strength: 0.2, radius: 0.32, threshold: 0.9 });
+
     const isSw = runtime.renderTier === "balanced-swiftshader";
     const texSize: 256 | 512 = isSw ? 256 : 512;
     const registry = runtime.registry;
@@ -407,7 +482,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     const keyLight = new THREE.DirectionalLight(0xe8f4ff, 2.65);
     keyLight.position.set(10, 18, 13);
     keyLight.castShadow = true;
-    const shadowSize = isSw ? 512 : 2048;
+    const shadowSize = Math.min(1024, runtime.tierProfile.shadowMapSize);
     keyLight.shadow.mapSize.set(shadowSize, shadowSize);
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 48;
@@ -1329,6 +1404,32 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       return null;
     };
 
+    const cancelActiveTour = () => {
+      if (!tourStateRef.current.active) return;
+      tourStateRef.current = cancelGuidedTour(tourStateRef.current);
+      setTourActive(false);
+    };
+    cancelTourRef.current = cancelActiveTour;
+
+    const syncTourStopEffects = (stopIndex: number) => {
+      const stop = getGuidedTourStop(stopIndex);
+      setTourStopIndex(stop.index);
+      cutawayTrenchMat.uniforms.uCutEnabled.value = stop.cutawayEnabled ? 1.0 : 0.0;
+      const nextDir = selectKernelPhase(directorStateRef.current, stop.linkedPhase, false);
+      directorStateRef.current = nextDir;
+      setActivePhase(nextDir.activePhase);
+      setAutoCycle(nextDir.autoCycle);
+      audioFoley.triggerPhaseTransition(stop.linkedPhase);
+      audioFoley.triggerTourStopCue(stop.index);
+      const loc = localeRef.current;
+      const title = loc === "vi" ? stop.titleVi : stop.titleEn;
+      onActivityPhaseChangeRef.current?.(
+        stop.linkedPhase,
+        `${stop.stepCode}/${GUIDED_TOUR_STOPS.length} ${title}`,
+      );
+      runtime.invalidateShadows();
+    };
+
     const onPointerDown = (ev: PointerEvent) => {
       isDragging = true;
       dragDistance = 0;
@@ -1341,6 +1442,9 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
         const dx = ev.clientX - prevX;
         const dy = ev.clientY - prevY;
         dragDistance += Math.abs(dx) + Math.abs(dy);
+        if (dragDistance > 4 && tourStateRef.current.active) {
+          cancelActiveTour();
+        }
         orbitYaw = Math.max(-1.05, Math.min(1.05, orbitYaw - dx * 0.0045));
         orbitPitch = Math.max(-0.42, Math.min(0.55, orbitPitch + dy * 0.0036));
         prevX = ev.clientX;
@@ -1380,6 +1484,9 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     const onWheel = (ev: WheelEvent) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey) {
         ev.preventDefault();
+        if (tourStateRef.current.active) {
+          cancelActiveTour();
+        }
         zoomScale = Math.max(0.62, Math.min(1.42, zoomScale + ev.deltaY * 0.0007));
       }
     };
@@ -1407,6 +1514,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     };
 
     snapCameraRef.current = (preset: CameraPreset) => {
+      cancelActiveTour();
       orbitYaw = 0;
       orbitPitch = 0;
       const gp = runtime.scratch.vec3A;
@@ -1421,6 +1529,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     };
 
     applyZoomRef.current = (dir: number) => {
+      cancelActiveTour();
       zoomScale = Math.max(0.62, Math.min(1.42, zoomScale + dir * 0.14));
       if (livePropsRef.current.isPaused) {
         runtime.renderImmediate();
@@ -1428,6 +1537,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     };
 
     resetOrbitRef.current = () => {
+      cancelActiveTour();
       orbitYaw = 0;
       orbitPitch = 0;
       zoomScale = 1.0;
@@ -1437,7 +1547,49 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       camera.position.copy(gp);
       currentLook.copy(gl);
       camera.lookAt(currentLook);
+      cutawayTrenchMat.uniforms.uCutEnabled.value = 0.0;
       runtime.invalidateShadows();
+      if (livePropsRef.current.isPaused) {
+        runtime.renderImmediate();
+      }
+    };
+
+    let lastTourWallMs = performance.now();
+
+    toggleTourRef.current = () => {
+      if (tourStateRef.current.active) {
+        cancelActiveTour();
+        return;
+      }
+      orbitYaw = 0;
+      orbitPitch = 0;
+      zoomScale = 1.0;
+      lastTourWallMs = performance.now();
+      tourStateRef.current = startGuidedTour(
+        [camera.position.x, camera.position.y, camera.position.z],
+        [currentLook.x, currentLook.y, currentLook.z],
+        0,
+      );
+      setTourActive(true);
+      syncTourStopEffects(0);
+      if (livePropsRef.current.isPaused) {
+        runtime.renderImmediate();
+      }
+    };
+
+    stepTourRef.current = (delta: -1 | 1) => {
+      lastTourWallMs = performance.now();
+      const nextIdx =
+        (tourStateRef.current.stopIndex + delta + GUIDED_TOUR_STOPS.length) %
+        GUIDED_TOUR_STOPS.length;
+      tourStateRef.current = jumpGuidedTourStop(
+        tourStateRef.current,
+        nextIdx,
+        [camera.position.x, camera.position.y, camera.position.z],
+        [currentLook.x, currentLook.y, currentLook.z],
+      );
+      setTourActive(true);
+      syncTourStopEffects(nextIdx);
       if (livePropsRef.current.isPaused) {
         runtime.renderImmediate();
       }
@@ -1458,6 +1610,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
     const goalPos = new THREE.Vector3();
     const goalLook = new THREE.Vector3();
     let packetsDroppedAccum = 0;
+    let sockmapFoleyTimerSec = 0;
 
     runtime.start((dt, elapsedSec) => {
       const st = livePropsRef.current;
@@ -1470,6 +1623,13 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       directorStateRef.current = nextDirector;
       if (nextDirector.activePhase !== prevPhase) {
         setActivePhase(nextDirector.activePhase);
+        audioFoley.triggerPhaseTransition(nextDirector.activePhase);
+        audioFoley.updatePipelineLoad({
+          floodActive: st.floodActive,
+          isEbpfMode: isEbpf,
+          attackPpsMillions: st.attackPpsMillions,
+          activePhase: nextDirector.activePhase,
+        });
       }
       const choreo = computeKernelChoreographyFrame(nextDirector, elapsedSec, {
         floodActive: st.floodActive,
@@ -1477,11 +1637,29 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       });
       livingWorld.update(dt, elapsedSec, choreo, isEbpf);
 
-      computeCameraGoal(st.cameraPreset, goalPos, goalLook);
-      const camAlpha = dampFactor(isSw ? 12.0 : 6.5, Math.max(dt, 0.016));
-      camera.position.lerp(goalPos, camAlpha);
-      currentLook.lerp(goalLook, camAlpha);
-      camera.lookAt(currentLook);
+      // Step Wave 19G 4-Stop Guided Cinematic Camera Tour (C2 smoothstep spherical glide)
+      const nowWallMs = performance.now();
+      const tourMaxDt = isSw ? 1.0 : 0.12;
+      const tourWallDt = Math.max(0.008, Math.min(tourMaxDt, (nowWallMs - lastTourWallMs) * 0.001));
+      lastTourWallMs = nowWallMs;
+
+      if (tourStateRef.current.active) {
+        const tourStep = stepGuidedTour(tourStateRef.current, tourWallDt, tourMaxDt);
+        tourStateRef.current = tourStep.state;
+        if (tourStep.stopChanged) {
+          syncTourStopEffects(tourStep.state.stopIndex);
+        }
+        evaluateGuidedTourPoseInto(tourStateRef.current, goalPos, goalLook);
+        camera.position.copy(goalPos);
+        currentLook.copy(goalLook);
+        camera.lookAt(currentLook);
+      } else {
+        computeCameraGoal(st.cameraPreset, goalPos, goalLook);
+        const camAlpha = dampFactor(isSw ? 12.0 : 6.5, Math.max(dt, 0.016));
+        camera.position.lerp(goalPos, camAlpha);
+        currentLook.lerp(goalLook, camAlpha);
+        camera.lookAt(currentLook);
+      }
 
       const isDropPhase = choreo.activePhase === "xdp_40m_drop";
       const isBypassPhase = choreo.activePhase === "af_xdp_bypass";
@@ -1489,6 +1667,16 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       const effectiveAttackPps = isDropPhase
         ? Math.max(st.attackPpsMillions, 40.0)
         : st.attackPpsMillions;
+
+      if (isEbpf && isBypassPhase) {
+        sockmapFoleyTimerSec += dt;
+        if (sockmapFoleyTimerSec >= 1.85) {
+          sockmapFoleyTimerSec = 0;
+          audioFoley.triggerSockmapGlide(choreo.afXdpRailSpeed * 0.6);
+        }
+      } else {
+        sockmapFoleyTimerSec = 0;
+      }
 
       xdpPrismShaderMat.uniforms.uTime.value = elapsedSec;
       xdpPrismShaderMat.uniforms.uActive.value = isEbpf ? 1.0 : 0.14;
@@ -1624,6 +1812,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
           instDummy.scale.setScalar(1.1);
           instDummy.updateMatrix();
           attackInst.setMatrixAt(i, instDummy.matrix);
+          audioFoley.triggerXdpDropTick(Math.min(1, effectiveAttackPps / 40.0), true);
           continue;
         }
 
@@ -1665,12 +1854,17 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       snapCameraRef.current = null;
       applyZoomRef.current = null;
       resetOrbitRef.current = null;
+      toggleTourRef.current = null;
+      stepTourRef.current = null;
+      cancelTourRef.current = null;
       runtimeRef.current = null;
+      audioFoleyRef.current = null;
       domEl.removeEventListener("pointerdown", onPointerDown);
       domEl.removeEventListener("pointerleave", onPointerLeave);
       domEl.removeEventListener("wheel", onWheel);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      audioFoley.dispose();
       livingWorld.dispose();
       runtime.dispose();
     };
@@ -1682,6 +1876,11 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       : lightingPreset === "dusk"
         ? t.scene.lightDusk
         : t.scene.lightObsidian;
+  const activeTourStop = getGuidedTourStop(tourStopIndex);
+  const tourButtonText = tourActive
+    ? `${t.living.tourActivePrefix} ${activeTourStop.stepCode}/${GUIDED_TOUR_STOPS.length}`
+    : t.living.tourIdle;
+  const soundButtonText = soundEnabled ? t.living.soundOn : t.living.soundOff;
 
   return (
     <div className="hero-stage-frame">
@@ -1716,8 +1915,54 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
           </span>
         </div>
 
-        {/* Minimal Top-Right Viewport Utility Controls (+ / - Zoom, Pause, Reset) */}
+        {/* Minimal Top-Right Viewport Utility Controls (Tour, Sound, +/- Zoom, Pause, Reset) */}
         <div className="stage-overlay-tr">
+          <button
+            type="button"
+            className={`stage-icon-btn stage-pill-btn mono ${tourActive ? "active-cyan" : ""}`}
+            data-testid="stage-tour-btn"
+            aria-pressed={tourActive}
+            aria-label={t.living.tourAria}
+            onClick={handleToggleTour}
+          >
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
+              <path d="M6.5 6.5L11 5L9.5 9.5L5 11L6.5 6.5Z" stroke="currentColor" strokeWidth="1.3" />
+            </svg>
+            <span>{tourButtonText}</span>
+          </button>
+          <button
+            type="button"
+            className={`stage-icon-btn stage-pill-btn mono ${soundEnabled ? "active" : ""}`}
+            data-testid="stage-sound-btn"
+            aria-pressed={soundEnabled}
+            aria-label={t.living.soundAria}
+            onClick={handleToggleSound}
+          >
+            {soundEnabled ? (
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 6H5.5L9 3V13L5.5 10H2.5V6Z"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+                <path d="M11.5 5.5C12.7 6.7 12.7 9.3 11.5 10.5" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M13.5 3.8C15.4 5.9 15.4 10.1 13.5 12.2" stroke="currentColor" strokeWidth="1.3" />
+              </svg>
+            ) : (
+              <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 6H5.5L9 3V13L5.5 10H2.5V6Z"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinejoin="round"
+                />
+                <path d="M11.5 6L14.5 10M14.5 6L11.5 10" stroke="currentColor" strokeWidth="1.4" />
+              </svg>
+            )}
+            <span>{soundButtonText}</span>
+          </button>
           <button
             type="button"
             className="stage-icon-btn mono"
@@ -1769,40 +2014,80 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
         </div>
       )}
 
-      {/* Slim Non-Blocking Bottom HUD Stack: Telemetry Row + Wave 18 Living Pipeline Director Bar */}
+      {/* Slim Non-Blocking Bottom HUD Stack: Telemetry/Tour Row + Wave 18 Living Pipeline Director Bar */}
       <div className="stage-overlay-bottom">
-        <div className="stage-bottom-telemetry-row">
-          <div className="hud-pill mono stage-drop-pill">
-            <span className={`pulse-dot ${floodActive ? (mode === "ebpf_sockmap" ? "lime" : "crimson") : "cyan"}`} />
-            <span ref={dropCounterRef}>
-              {floodActive
-                ? mode === "ebpf_sockmap"
-                  ? `XDP_DROP ${attackPpsMillions.toFixed(1)}M/s`
-                  : `IPTABLES OVERLOAD · ${attackPpsMillions.toFixed(1)}M/s`
-                : `LINE STEADY · ${nicSpeedGbps}GbE`}
-            </span>
+        {tourActive ? (
+          <div className="tour-active-strip mono" role="status" data-testid="stage-tour-strip">
+            <div className="tour-strip-info">
+              <span className="tour-step-badge">
+                <span className="pulse-dot cyan" />
+                {activeTourStop.stepCode}/{GUIDED_TOUR_STOPS.length}
+              </span>
+              <span className="tour-stop-title">
+                {locale === "vi" ? activeTourStop.titleVi : activeTourStop.titleEn}
+              </span>
+              <span className="tour-stop-caption">
+                {locale === "vi" ? activeTourStop.captionVi : activeTourStop.captionEn}
+              </span>
+            </div>
+            <div className="tour-strip-actions">
+              <button
+                type="button"
+                className="tour-mini-btn mono"
+                onClick={() => stepTourRef.current?.(-1)}
+              >
+                {t.living.tourPrev}
+              </button>
+              <button
+                type="button"
+                className="tour-mini-btn mono"
+                onClick={() => stepTourRef.current?.(1)}
+              >
+                {t.living.tourNext}
+              </button>
+              <button
+                type="button"
+                className="tour-mini-btn exit mono"
+                onClick={handleToggleTour}
+              >
+                {t.living.tourStop}
+              </button>
+            </div>
           </div>
+        ) : (
+          <div className="stage-bottom-telemetry-row">
+            <div className="hud-pill mono stage-drop-pill">
+              <span className={`pulse-dot ${floodActive ? (mode === "ebpf_sockmap" ? "lime" : "crimson") : "cyan"}`} />
+              <span ref={dropCounterRef}>
+                {floodActive
+                  ? mode === "ebpf_sockmap"
+                    ? `XDP_DROP ${attackPpsMillions.toFixed(1)}M/s`
+                    : `IPTABLES OVERLOAD · ${attackPpsMillions.toFixed(1)}M/s`
+                  : `LINE STEADY · ${nicSpeedGbps}GbE`}
+              </span>
+            </div>
 
-          <div className="stage-micro-legend mono">
-            <span className="legend-dot-item">
-              <i className="swatch-lime" />
-              {t.scene.legendXdp}
-            </span>
-            <span className="legend-dot-item">
-              <i className="swatch-copper" />
-              {t.scene.legendCopper}
-            </span>
-            <span className="legend-dot-item">
-              <i className="swatch-crimson" />
-              {t.scene.legendAttack}
-            </span>
-            <span className="legend-dot-item">
-              <i className="swatch-violet" />
-              {t.scene.legendSidecar}
-            </span>
-            <span className="legend-hint-sep">{t.scene.ctrlZoomHint}</span>
+            <div className="stage-micro-legend mono">
+              <span className="legend-dot-item">
+                <i className="swatch-lime" />
+                {t.scene.legendXdp}
+              </span>
+              <span className="legend-dot-item">
+                <i className="swatch-copper" />
+                {t.scene.legendCopper}
+              </span>
+              <span className="legend-dot-item">
+                <i className="swatch-crimson" />
+                {t.scene.legendAttack}
+              </span>
+              <span className="legend-dot-item">
+                <i className="swatch-violet" />
+                {t.scene.legendSidecar}
+              </span>
+              <span className="legend-hint-sep">{t.scene.ctrlZoomHint}</span>
+            </div>
           </div>
-        </div>
+        )}
 
         <div
           className="living-pipeline-bar"

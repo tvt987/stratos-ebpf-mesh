@@ -1,4 +1,14 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type AttackVector,
   type MeshMode,
@@ -80,7 +90,9 @@ export const App: React.FC = () => {
   const nodeCount = Math.max(2, Math.min(200, Math.ceil(podCount / 22)));
 
   const switchLocale = useCallback((next: Locale) => {
-    setLocale(next);
+    startTransition(() => {
+      setLocale(next);
+    });
     try {
       window.localStorage.setItem("stratos_locale", next);
     } catch {
@@ -176,39 +188,47 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleResetCamera, docsOpen]);
 
+  const deferredPodCount = useDeferredValue(podCount);
+  const deferredRpsPerPod = useDeferredValue(rpsPerPod);
+  const deferredMtlsEnabled = useDeferredValue(mtlsEnabled);
+  const deferredAttackPps = useDeferredValue(attackPps);
+  const deferredAttackVector = useDeferredValue(attackVector);
+  const deferredNicSpeedGbps = useDeferredValue(nicSpeedGbps);
+  const deferredNodeCount = Math.max(2, Math.min(200, Math.ceil(deferredPodCount / 22)));
+
   const meshData = useMemo(
     () =>
       compareServiceMesh({
-        pod_count: podCount,
-        node_count: nodeCount,
-        rps_per_pod: rpsPerPod,
+        pod_count: deferredPodCount,
+        node_count: deferredNodeCount,
+        rps_per_pod: deferredRpsPerPod,
         payload_bytes: 2048,
-        mtls_enabled: mtlsEnabled,
+        mtls_enabled: deferredMtlsEnabled,
       }),
-    [podCount, nodeCount, rpsPerPod, mtlsEnabled],
+    [deferredPodCount, deferredNodeCount, deferredRpsPerPod, deferredMtlsEnabled],
   );
 
   const xdpData = useMemo(
     () =>
       simulateXdpDdos({
-        attack_pps_millions: attackPps,
+        attack_pps_millions: deferredAttackPps,
         legitimate_pps_millions: 0.85,
-        attack_vector: attackVector,
-        nic_speed_gbps: nicSpeedGbps,
+        attack_vector: deferredAttackVector,
+        nic_speed_gbps: deferredNicSpeedGbps,
         cpu_cores: 16,
       }),
-    [attackPps, attackVector, nicSpeedGbps],
+    [deferredAttackPps, deferredAttackVector, deferredNicSpeedGbps],
   );
 
   const cycleSummary = useMemo(
     () =>
       evaluateLayerCycleBudget({
-        attack_vector: attackVector,
-        nic_speed_gbps: nicSpeedGbps,
+        attack_vector: deferredAttackVector,
+        nic_speed_gbps: deferredNicSpeedGbps,
         cpu_cores: 16,
         cpu_ghz: 3.0,
       }),
-    [attackVector, nicSpeedGbps],
+    [deferredAttackVector, deferredNicSpeedGbps],
   );
 
   const activeDatapath = mode === "ebpf_sockmap" ? meshData.ebpf_sockmap : meshData.istio_sidecar;
@@ -217,63 +237,69 @@ export const App: React.FC = () => {
   const activeMitigation = mode === "ebpf_sockmap" ? xdpLayer : iptLayer;
 
   const triggerLaunchSynFlood = useCallback(() => {
-    setFloodActive((prev) => {
-      const next = !prev;
-      if (next) {
-        setAttackPps(25.0);
-        setAttackVector("syn_flood");
-        setLastEventNote("SYN-Flood 25.0M PPS Active on 400GbE Ingress");
-      } else {
-        setLastEventNote("DDoS Flood Halted — Nominal Line Traffic");
-      }
-      return next;
+    startTransition(() => {
+      setFloodActive((prev) => {
+        const next = !prev;
+        if (next) {
+          setAttackPps(25.0);
+          setAttackVector("syn_flood");
+          setLastEventNote("SYN-Flood 25.0M PPS Active on 400GbE Ingress");
+        } else {
+          setLastEventNote("DDoS Flood Halted — Nominal Line Traffic");
+        }
+        return next;
+      });
     });
   }, []);
 
   const handlePickHardware = useCallback((id: PickableHardwareId) => {
-    if (id === "xdp_prism") {
-      setMode((prev) => {
-        const next: MeshMode = prev === "ebpf_sockmap" ? "istio_sidecar" : "ebpf_sockmap";
-        setLastEventNote(
-          next === "ebpf_sockmap"
-            ? "3D Prism Click: XDP_DROP Shield Re-Engaged (14 ns/pkt)"
-            : "3D Prism Click: XDP Bypassed -> Sunken Istio Labyrinth Saturated",
-        );
-        return next;
-      });
-    } else if (id === "nic_ring") {
-      setCameraPreset("xdp_cutaway");
-      setLastEventNote("Inspecting Dual-Port 400GbE QSFP-DD DMA RX-Ring");
-    } else if (id === "sockmap_bridge") {
-      setMode("ebpf_sockmap");
-      setCameraPreset("sockmap_macro");
-      setLastEventNote("eBPF Sockmap Bridge Active (0.18 ms P99, 0 TCP Stack Hops)");
-    } else if (id === "legacy_labyrinth") {
-      setMode("istio_sidecar");
-      setCameraPreset("sockmap_macro");
-      setLastEventNote("Legacy iptables + Envoy Detour Active (2.41 ms P99)");
-    } else if (id === "pod_terminals") {
-      triggerLaunchSynFlood();
-    } else if (id === "kernel_engineer") {
-      setCameraPreset("hero");
-      setLastEventNote("Kernel Systems Engineer // Live eBPF Verifier & XDP_RX_RING Console");
-    }
+    startTransition(() => {
+      if (id === "xdp_prism") {
+        setMode((prev) => {
+          const next: MeshMode = prev === "ebpf_sockmap" ? "istio_sidecar" : "ebpf_sockmap";
+          setLastEventNote(
+            next === "ebpf_sockmap"
+              ? "3D Prism Click: XDP_DROP Shield Re-Engaged (14 ns/pkt)"
+              : "3D Prism Click: XDP Bypassed -> Sunken Istio Labyrinth Saturated",
+          );
+          return next;
+        });
+      } else if (id === "nic_ring") {
+        setCameraPreset("xdp_cutaway");
+        setLastEventNote("Inspecting Dual-Port 400GbE QSFP-DD DMA RX-Ring");
+      } else if (id === "sockmap_bridge") {
+        setMode("ebpf_sockmap");
+        setCameraPreset("sockmap_macro");
+        setLastEventNote("eBPF Sockmap Bridge Active (0.18 ms P99, 0 TCP Stack Hops)");
+      } else if (id === "legacy_labyrinth") {
+        setMode("istio_sidecar");
+        setCameraPreset("sockmap_macro");
+        setLastEventNote("Legacy iptables + Envoy Detour Active (2.41 ms P99)");
+      } else if (id === "pod_terminals") {
+        triggerLaunchSynFlood();
+      } else if (id === "kernel_engineer") {
+        setCameraPreset("hero");
+        setLastEventNote("Kernel Systems Engineer // Live eBPF Verifier & XDP_RX_RING Console");
+      }
+    });
   }, [triggerLaunchSynFlood]);
 
   const handleToggleWorkbenchDrawer = () => {
-    setDeepChunkArmed(true);
-    setLabDrawerOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        setMode("istio_sidecar");
-        setCameraPreset("sockmap_macro");
-        setLastEventNote("Kernel Workbench Open · Inspecting Sidecar vs eBPF Parity");
-      } else {
-        setMode("ebpf_sockmap");
-        setCameraPreset("hero");
-        setLastEventNote("Workbench Docked · Full 400GbE Hero Bench Active");
-      }
-      return next;
+    startTransition(() => {
+      setDeepChunkArmed(true);
+      setLabDrawerOpen((prev) => {
+        const next = !prev;
+        if (next) {
+          setMode("istio_sidecar");
+          setCameraPreset("sockmap_macro");
+          setLastEventNote("Kernel Workbench Open · Inspecting Sidecar vs eBPF Parity");
+        } else {
+          setMode("ebpf_sockmap");
+          setCameraPreset("hero");
+          setLastEventNote("Workbench Docked · Full 400GbE Hero Bench Active");
+        }
+        return next;
+      });
     });
   };
 
@@ -359,15 +385,16 @@ export const App: React.FC = () => {
             <Suspense fallback={<StageSkeleton label={t.loadingModule} minHeight={620} />}>
               <KernelPipeline3D
                 mode={mode}
-                attackPpsMillions={attackPps}
+                attackPpsMillions={deferredAttackPps}
                 floodActive={floodActive}
-                attackVector={attackVector}
-                nicSpeedGbps={nicSpeedGbps}
+                attackVector={deferredAttackVector}
+                nicSpeedGbps={deferredNicSpeedGbps}
                 xdpResult={xdpData}
                 p99Ms={activeDatapath.p99_latency_ms}
                 cameraPreset={cameraPreset}
                 lightingPreset={lightingPreset}
                 isPaused={isScenePaused}
+                docsOpen={docsOpen}
                 cameraResetSeq={cameraResetSeq}
                 zoomStepSeq={zoomStepSeq}
                 zoomStepDir={zoomStepDir}
@@ -431,8 +458,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${mode === "ebpf_sockmap" ? "active-lime" : ""}`}
                   onClick={() => {
-                    setMode("ebpf_sockmap");
-                    setLastEventNote("Cilium eBPF Sockmap Fastpath Active (0.18 ms P99)");
+                    startTransition(() => {
+                      setMode("ebpf_sockmap");
+                      setLastEventNote("Cilium eBPF Sockmap Fastpath Active (0.18 ms P99)");
+                    });
                   }}
                 >
                   {t.controls.ciliumEbpf}
@@ -441,8 +470,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${mode === "istio_sidecar" ? "active-violet" : ""}`}
                   onClick={() => {
-                    setMode("istio_sidecar");
-                    setLastEventNote("Istio Envoy Sidecar Detour Active (2.41 ms P99)");
+                    startTransition(() => {
+                      setMode("istio_sidecar");
+                      setLastEventNote("Istio Envoy Sidecar Detour Active (2.41 ms P99)");
+                    });
                   }}
                 >
                   {t.controls.istioSidecar}
@@ -468,21 +499,21 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className={`seg-btn ${attackVector === "syn_flood" ? "active-crimson" : ""}`}
-                  onClick={() => setAttackVector("syn_flood")}
+                  onClick={() => startTransition(() => setAttackVector("syn_flood"))}
                 >
                   SYN
                 </button>
                 <button
                   type="button"
                   className={`seg-btn ${attackVector === "http2_rapid_reset" ? "active-crimson" : ""}`}
-                  onClick={() => setAttackVector("http2_rapid_reset")}
+                  onClick={() => startTransition(() => setAttackVector("http2_rapid_reset"))}
                 >
                   H2 RST
                 </button>
                 <button
                   type="button"
                   className={`seg-btn ${attackVector === "udp_amplification" ? "active-crimson" : ""}`}
-                  onClick={() => setAttackVector("udp_amplification")}
+                  onClick={() => startTransition(() => setAttackVector("udp_amplification"))}
                 >
                   UDP
                 </button>
@@ -497,7 +528,7 @@ export const App: React.FC = () => {
                 value={attackPps}
                 onChange={(e) => {
                   setAttackPps(Number(e.target.value));
-                  if (!floodActive) setFloodActive(true);
+                  if (!floodActive) startTransition(() => setFloodActive(true));
                 }}
               />
             </div>
@@ -509,8 +540,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${cameraPreset === "hero" ? "active-cyan" : ""}`}
                   onClick={() => {
-                    setCameraPreset("hero");
-                    setLastEventNote("Camera: 400GbE Hero Bench");
+                    startTransition(() => {
+                      setCameraPreset("hero");
+                      setLastEventNote("Camera: 400GbE Hero Bench");
+                    });
                   }}
                 >
                   {t.scene.camHero}
@@ -519,8 +552,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${cameraPreset === "xdp_cutaway" ? "active-lime" : ""}`}
                   onClick={() => {
-                    setCameraPreset("xdp_cutaway");
-                    setLastEventNote("Camera: XDP_DROP Deflector Cutaway");
+                    startTransition(() => {
+                      setCameraPreset("xdp_cutaway");
+                      setLastEventNote("Camera: XDP_DROP Deflector Cutaway");
+                    });
                   }}
                 >
                   {t.scene.camXdpCutaway}
@@ -529,8 +564,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${cameraPreset === "sockmap_macro" ? "active-copper" : ""}`}
                   onClick={() => {
-                    setCameraPreset("sockmap_macro");
-                    setLastEventNote("Camera: Copper Sockmap vs Istio Trench");
+                    startTransition(() => {
+                      setCameraPreset("sockmap_macro");
+                      setLastEventNote("Camera: Copper Sockmap vs Istio Trench");
+                    });
                   }}
                 >
                   {t.scene.camSockmapMacro}
@@ -539,8 +576,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${cameraPreset === "top_down" ? "active-cyan" : ""}`}
                   onClick={() => {
-                    setCameraPreset("top_down");
-                    setLastEventNote("Camera: Top-Down Copper PCB Topology");
+                    startTransition(() => {
+                      setCameraPreset("top_down");
+                      setLastEventNote("Camera: Top-Down Copper PCB Topology");
+                    });
                   }}
                 >
                   {t.scene.camTopDown}
@@ -555,8 +594,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${lightingPreset === "obsidian" ? "active-cyan" : ""}`}
                   onClick={() => {
-                    setLightingPreset("obsidian");
-                    setLastEventNote("Lighting: Obsidian Silicon Lab");
+                    startTransition(() => {
+                      setLightingPreset("obsidian");
+                      setLastEventNote("Lighting: Obsidian Silicon Lab");
+                    });
                   }}
                 >
                   {t.scene.lightObsidian}
@@ -565,8 +606,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${lightingPreset === "noon" ? "active-lime" : ""}`}
                   onClick={() => {
-                    setLightingPreset("noon");
-                    setLastEventNote("Lighting: Cleanroom Inspection Noon");
+                    startTransition(() => {
+                      setLightingPreset("noon");
+                      setLastEventNote("Lighting: Cleanroom Inspection Noon");
+                    });
                   }}
                 >
                   {t.scene.lightNoon}
@@ -575,8 +618,10 @@ export const App: React.FC = () => {
                   type="button"
                   className={`seg-btn ${lightingPreset === "dusk" ? "active-crimson" : ""}`}
                   onClick={() => {
-                    setLightingPreset("dusk");
-                    setLastEventNote("Lighting: Thermal Alert Dusk");
+                    startTransition(() => {
+                      setLightingPreset("dusk");
+                      setLastEventNote("Lighting: Thermal Alert Dusk");
+                    });
                   }}
                 >
                   {t.scene.lightDusk}
@@ -607,7 +652,7 @@ export const App: React.FC = () => {
                     key={g}
                     type="button"
                     className={`seg-btn ${nicSpeedGbps === g ? "active-cyan" : ""}`}
-                    onClick={() => setNicSpeedGbps(g)}
+                    onClick={() => startTransition(() => setNicSpeedGbps(g))}
                   >
                     {g}G
                   </button>
@@ -618,7 +663,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   className={`seg-btn ${mtlsEnabled ? "active-lime" : ""}`}
-                  onClick={() => setMtlsEnabled((prev) => !prev)}
+                  onClick={() => startTransition(() => setMtlsEnabled((prev) => !prev))}
                 >
                   {mtlsEnabled ? t.controls.mtlsOn : t.controls.mtlsOff}
                 </button>

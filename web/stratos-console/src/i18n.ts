@@ -77,6 +77,15 @@ export interface UiDictionary {
     engineerTitle: string;
     engineerSub: string;
     engineerBadge: string;
+    tourIdle: string;
+    tourActivePrefix: string;
+    tourPrev: string;
+    tourNext: string;
+    tourStop: string;
+    tourAria: string;
+    soundOff: string;
+    soundOn: string;
+    soundAria: string;
   };
   waterfall: {
     titleWaterfall: string;
@@ -313,6 +322,15 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       engineerTitle: "Kernel Systems Engineer",
       engineerSub: "Live eBPF Verifier & XDP Ring-Buffer Console",
       engineerBadge: "LIVE OPS",
+      tourIdle: "Tour",
+      tourActivePrefix: "Tour",
+      tourPrev: "Prev",
+      tourNext: "Next",
+      tourStop: "Exit",
+      tourAria: "Toggle 4-stop guided cinematic camera tour",
+      soundOff: "Sound: OFF",
+      soundOn: "Sound: ON",
+      soundAria: "Toggle procedural Linux kernel pipeline audio",
     },
     waterfall: {
       titleWaterfall: "P99 LATENCY WATERFALL // SOCKMAP VS SIDECAR",
@@ -547,6 +565,15 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       engineerTitle: "Kỹ Sư Hệ Thống Kernel",
       engineerSub: "Bảng Điều Khiển eBPF Verifier & XDP Ring-Buffer",
       engineerBadge: "TRỰC TIẾP",
+      tourIdle: "Tham Quan",
+      tourActivePrefix: "Tour",
+      tourPrev: "Trước",
+      tourNext: "Tiếp",
+      tourStop: "Thoát",
+      tourAria: "Bật hoặc tắt chuyến tham quan camera 4 điểm",
+      soundOff: "Âm Thanh: TẮT",
+      soundOn: "Âm Thanh: BẬT",
+      soundAria: "Bật hoặc tắt âm thanh mô phỏng đường ống kernel",
     },
     waterfall: {
       titleWaterfall: "PHÂN RÃ ĐỘ TRỄ P99 // SOCKMAP VS SIDECAR",
