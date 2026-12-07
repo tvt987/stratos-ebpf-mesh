@@ -40,7 +40,9 @@ describe("Wave 18 STRATOS eBPF Mesh Documentation Dossier & Interactive Reader",
     expect(overview).toContain("XDP_DROP");
     expect(overview).toContain("Tetragon");
     expect(overview).toContain("Maglev");
-    expect(overview).toContain("KernelSystemsEngineer");
+    expect(overview).toContain("XdpOpticalTurretAlpha");
+    expect(overview).toContain("AfXdpDmaShuttles");
+    expect(overview).not.toContain("KernelSystemsEngineer");
     expect(overview).toContain("golden_vectors.json");
 
     // 02 User Guide

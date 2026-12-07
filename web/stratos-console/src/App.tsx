@@ -277,9 +277,10 @@ export const App: React.FC = () => {
         setLastEventNote("Legacy iptables + Envoy Detour Active (2.41 ms P99)");
       } else if (id === "pod_terminals") {
         triggerLaunchSynFlood();
-      } else if (id === "kernel_engineer") {
-        setCameraPreset("hero");
-        setLastEventNote("Kernel Systems Engineer // Live eBPF Verifier & XDP_RX_RING Console");
+      } else if (id === "xdp_turret_console") {
+        setMode("ebpf_sockmap");
+        setCameraPreset("xdp_cutaway");
+        setLastEventNote("XDP Optical Interceptor Turrets & eBPF Verifier Console Active");
       }
     });
   }, [triggerLaunchSynFlood]);

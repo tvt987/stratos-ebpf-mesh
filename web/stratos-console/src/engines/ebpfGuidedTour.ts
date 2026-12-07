@@ -1,7 +1,7 @@
 import type { KernelActivityPhaseId } from "./kernelActivityDirector";
 
 export type TourStopId =
-  | "engineer_console"
+  | "xdp_turret_console"
   | "nic_xdp_gate"
   | "verifier_sockmap"
   | "pipeline_overview";
@@ -32,15 +32,15 @@ export interface GuidedTourStopSpec {
 
 export const GUIDED_TOUR_STOPS: readonly GuidedTourStopSpec[] = [
   {
-    id: "engineer_console",
+    id: "xdp_turret_console",
     index: 0,
     stepCode: "01",
-    titleEn: "Kernel Systems Engineer & Trace Console",
-    titleVi: "Kỹ Sư Kernel & Trạm eBPF Verifier",
-    captionEn: "Inspecting live BPF DAG verification & XDP_RX_RING telemetry in front of the 400GbE bench",
-    captionVi: "Giám sát kiểm chứng DAG eBPF và vòng đệm XDP_RX_RING ngay trước bàn mạch 400GbE",
-    pos: [-6.15, 2.35, 13.0],
-    look: [-4.15, 0.25, 4.35],
+    titleEn: "XDP Optical Interceptor Turret & Console",
+    titleVi: "Tháp Quang Chặn XDP & Trạm Verifier",
+    captionEn: "Dual XDP_DROP optical turrets deflecting SYN-flood shards beside the 400GbE bench",
+    captionVi: "Tháp quang XDP_DROP kép đánh chặn mảnh SYN-flood cạnh trạm eBPF 400GbE",
+    pos: [-2.15, 3.65, 12.95],
+    look: [-5.15, 0.42, 3.15],
     glideDurationSec: 1.05,
     dwellDurationSec: 5.0,
     cutawayEnabled: false,
@@ -52,8 +52,8 @@ export const GUIDED_TOUR_STOPS: readonly GuidedTourStopSpec[] = [
     stepCode: "02",
     titleEn: "NIC Ring Buffer & XDP Fast-Path Gate",
     titleVi: "Vòng Đệm NIC & Cổng Chặn XDP",
-    captionEn: "Dual-port 400GbE QSFP-DD DMA ring feeding the angled emerald XDP_DROP prism (14 ns/pkt)",
-    captionVi: "Cổng quang 400GbE QSFP-DD và vòng DMA nối trực tiếp khiên XDP_DROP (14 ns/gói)",
+    captionEn: "400GbE QSFP-DD DMA ring & dual XDP interceptor turrets feeding the emerald deflector prism (14 ns/pkt)",
+    captionVi: "Vòng DMA 400GbE QSFP-DD và tháp quang XDP kép phối hợp cùng khiên lăng kính lục bảo (14 ns/gói)",
     pos: [-9.2, 4.3, 10.6],
     look: [-6.1, 1.0, 0.15],
     glideDurationSec: 1.45,
@@ -65,10 +65,10 @@ export const GUIDED_TOUR_STOPS: readonly GuidedTourStopSpec[] = [
     id: "verifier_sockmap",
     index: 2,
     stepCode: "03",
-    titleEn: "eBPF Verifier & Sockmap Zero-Copy Bridge",
-    titleVi: "Trình Xác Minh eBPF & Cầu Sockmap",
-    captionEn: "Golden bytecode scan arch over BPF silicon die & zero-copy AF_XDP bridge bypassing Istio trench",
-    captionVi: "Cổng quét bytecode vàng trên chip BPF và cầu AF_XDP zero-copy vượt qua rãnh Istio",
+    titleEn: "Overhead Verifier Gantry & AF_XDP DMA Shuttles",
+    titleVi: "Dàn Quét Verifier & Xe Thoi DMA AF_XDP",
+    captionEn: "Gliding golden Verifier scanner head above BPF silicon die & cyan-gold AF_XDP shuttle carts bypassing Istio trench",
+    captionVi: "Đầu quét Verifier vàng lướt trên chip BPF và xe thoi DMA AF_XDP lam-vàng vượt qua rãnh Istio",
     pos: [3.85, 4.65, 10.2],
     look: [2.0, 1.15, 0.0],
     glideDurationSec: 1.45,
@@ -82,8 +82,8 @@ export const GUIDED_TOUR_STOPS: readonly GuidedTourStopSpec[] = [
     stepCode: "04",
     titleEn: "Full Kernel Pipeline Overview",
     titleVi: "Toàn Cảnh Đường Ống Kernel 400GbE",
-    captionEn: "End-to-end 400GbE NIC-to-Pod zero-copy datapath locked under 1 us latency with 0% loss",
-    captionVi: "Toàn cảnh luồng dữ liệu 400GbE NIC-tới-Pod khóa độ trễ dưới 1 us và 0% mất gói",
+    captionEn: "End-to-end 400GbE NIC-to-Pod datapath with autonomous XDP turrets & DMA shuttles locked under 1 us",
+    captionVi: "Toàn cảnh luồng 400GbE NIC-tới-Pod cùng tháp quang XDP và xe thoi DMA khóa độ trễ dưới 1 us",
     pos: [-0.2, 9.1, 21.8],
     look: [-0.15, 0.45, 0.0],
     glideDurationSec: 1.55,

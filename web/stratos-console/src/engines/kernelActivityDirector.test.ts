@@ -119,18 +119,18 @@ describe("Wave 18 eBPF Kernel Activity Director Choreography Engine", () => {
     );
 
     expect(fVerify.verifierBeamIntensity).toBe(1.0);
-    expect(fVerify.engineerPose).toBe("inspect_console");
+    expect(fVerify.turretMode).toBe("verifier_calibrate");
 
     expect(fDrop.xdpShieldPower).toBe(1.0);
     expect(fDrop.synFloodBurstScale).toBeGreaterThan(1.4);
-    expect(fDrop.engineerPose).toBe("point_xdp_gate");
+    expect(fDrop.turretMode).toBe("xdp_intercept_overdrive");
 
     expect(fBypass.afXdpRailSpeed).toBeGreaterThan(2.4);
     expect(fBypass.afXdpRailGlow).toBe(1.0);
-    expect(fBypass.engineerPose).toBe("guide_fastpath");
+    expect(fBypass.turretMode).toBe("af_xdp_escort");
 
     expect(fLock.stabilityHaloIntensity).toBe(1.0);
-    expect(fLock.engineerPose).toBe("approve_lock");
+    expect(fLock.turretMode).toBe("sub_us_harmonic_lock");
   });
 
   it("smoothly blends choreography intensities across transition duration and respects eBPF mode", () => {
@@ -151,9 +151,15 @@ describe("Wave 18 eBPF Kernel Activity Director Choreography Engine", () => {
     expect(sidecarDrop.xdpShieldPower).toBeLessThan(0.5);
   });
 
-  it("enforces Wave 18 ZERO PointLights, back-tilted hair, and zero emoji invariants in Living World source", () => {
+  it("enforces Wave 21C ZERO PointLights, authentic non-human robotics actors, zero cartoon humans, and zero emojis", () => {
     expect(livingActorsSrc).not.toMatch(/new\s+THREE\.PointLight\b/);
-    expect(livingActorsSrc).toContain("hairCap.rotation.x = -0.62");
+    expect(livingActorsSrc).toContain("XdpOpticalTurretAlpha");
+    expect(livingActorsSrc).toContain("XdpOpticalTurretBeta");
+    expect(livingActorsSrc).toContain("EbpfVerifierScannerHead");
+    expect(livingActorsSrc).toContain("AfXdpDmaShuttles");
+    expect(livingActorsSrc).not.toMatch(
+      /KernelSystemsEngineer|hairCap|scleraMat|glassesGroup|jacketMat|skinMat|arFrameMat/,
+    );
     expect(livingActorsSrc).not.toMatch(/\p{Extended_Pictographic}/u);
     expect(directorSrc).not.toMatch(/\p{Extended_Pictographic}/u);
   });

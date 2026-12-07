@@ -48,7 +48,7 @@ stratos-ebpf-mesh/
     │   └── kernelActivityDirector.ts             # Máy trạng thái 4 pha Living World (dt <= 0.05s, smoothstep)
     ├── graphics/
     │   ├── studioStageRuntime.ts                 # Vòng lặp WebGL2 thích ứng, SwiftShader fenceSync, pause-bg-webgl
-    │   ├── livingKernelActors.ts                 # Kỹ sư 3D, Console 512x256, XDP Shield, Verifier Gantry, AF_XDP Rail
+    │   ├── livingKernelActors.ts                 # Dual XDP Turrets, Verifier Gantry Head, AF_XDP DMA Shuttles & Console
     │   ├── ebpfShaders.ts                        # 5 GLSL ShaderMaterials gắn nhãn userData.tvtCustomShader
     │   ├── proceduralPbrFoundry.ts               # 7 bộ PBR procedural (29 GPU textures, fBm tuần hoàn, normal <= 0.65)
     │   ├── proceduralPmrem.ts                    # 3 môi trường PMREM IBL dựng sẵn (Obsidian / Noon / Dusk)

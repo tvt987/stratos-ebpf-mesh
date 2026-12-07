@@ -74,9 +74,9 @@ export interface UiDictionary {
     barLabel: string;
     autoOn: string;
     autoOff: string;
-    engineerTitle: string;
-    engineerSub: string;
-    engineerBadge: string;
+    turretTitle: string;
+    turretSub: string;
+    turretBadge: string;
     tourIdle: string;
     tourActivePrefix: string;
     tourPrev: string;
@@ -319,9 +319,9 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       barLabel: "LIVE KERNEL",
       autoOn: "AUTO: ON",
       autoOff: "AUTO: OFF",
-      engineerTitle: "Kernel Systems Engineer",
-      engineerSub: "Live eBPF Verifier & XDP Ring-Buffer Console",
-      engineerBadge: "LIVE OPS",
+      turretTitle: "XDP Optical Interceptor & Verifier Console",
+      turretSub: "Dual XDP_DROP Optical Turrets & Ring-Buffer Telemetry",
+      turretBadge: "AUTO XDP",
       tourIdle: "Tour",
       tourActivePrefix: "Tour",
       tourPrev: "Prev",
@@ -562,9 +562,9 @@ export const DICTIONARIES: Record<Locale, UiDictionary> = {
       barLabel: "VẬN HÀNH",
       autoOn: "TỰ ĐỘNG: BẬT",
       autoOff: "TỰ ĐỘNG: TẮT",
-      engineerTitle: "Kỹ Sư Hệ Thống Kernel",
-      engineerSub: "Bảng Điều Khiển eBPF Verifier & XDP Ring-Buffer",
-      engineerBadge: "TRỰC TIẾP",
+      turretTitle: "Tháp Quang Chặn XDP & Trạm Verifier",
+      turretSub: "Tháp Quang XDP_DROP Kép & Telemetry Ring-Buffer",
+      turretBadge: "TỰ ĐỘNG XDP",
       tourIdle: "Tham Quan",
       tourActivePrefix: "Tour",
       tourPrev: "Trước",

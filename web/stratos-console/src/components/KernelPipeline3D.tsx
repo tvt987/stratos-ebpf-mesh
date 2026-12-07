@@ -72,7 +72,7 @@ export type PickableHardwareId =
   | "sockmap_bridge"
   | "legacy_labyrinth"
   | "pod_terminals"
-  | "kernel_engineer";
+  | "xdp_turret_console";
 
 export interface KernelPipeline3DProps {
   mode: MeshMode;
@@ -237,12 +237,14 @@ function buildDynamicAnchors(
       badge: isEbpf ? "PROTECTED" : "SATURATED",
       accent: isEbpf ? "lime" : "crimson",
     },
-    kernel_engineer: {
-      id: "kernel_engineer",
-      worldPos: [-5.1, 1.85, 6.45],
-      title: "Kernel Systems Engineer",
-      subtitle: "eBPF Verifier & XDP_RX_RING Live Console",
-      badge: "LIVE OPS",
+    xdp_turret_console: {
+      id: "xdp_turret_console",
+      worldPos: [-5.65, 1.55, 4.35],
+      title: "XDP Optical Turrets & Verifier Console",
+      subtitle: isEbpf
+        ? "Dual articulated optical interceptors + BPF DAG console"
+        : "Optical turrets in standby — click to re-arm XDP",
+      badge: isEbpf ? "AUTO XDP" : "STANDBY",
       accent: "cyan",
     },
   };
@@ -1288,11 +1290,11 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
       vel: new THREE.Vector3(),
     }));
 
-    // 8B. Wave 18 Living World: 3D Kernel Systems Engineer, Verifier Console, XDP Gate & AF_XDP Rail
+    // 8B. Wave 21C Living World: Dual XDP Optical Turrets, Overhead Verifier Scanner, AF_XDP DMA Shuttles & Console
     const livingWorld = createLivingKernelWorld({ isSwiftShader: isSw });
     scene.add(livingWorld.root);
-    for (const mesh of livingWorld.pickableEngineerMeshes) {
-      tagPickable(mesh, "kernel_engineer");
+    for (const mesh of livingWorld.pickableTurretConsoleMeshes) {
+      tagPickable(mesh, "xdp_turret_console");
     }
 
     // 9. Lighting Sync (Dirty-Checked PMREM + Shadows)
@@ -1635,7 +1637,7 @@ export const KernelPipeline3D: React.FC<KernelPipeline3DProps> = ({
         floodActive: st.floodActive,
         isEbpfMode: isEbpf,
       });
-      livingWorld.update(dt, elapsedSec, choreo, isEbpf);
+      livingWorld.update(dt, elapsedSec, choreo, isEbpf, st.floodActive);
 
       // Step Wave 19G 4-Stop Guided Cinematic Camera Tour (C2 smoothstep spherical glide)
       const nowWallMs = performance.now();

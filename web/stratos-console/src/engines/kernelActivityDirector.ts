@@ -6,11 +6,11 @@ export type KernelActivityPhaseId =
 
 export type KernelPhaseAccent = "amber" | "crimson" | "cyan" | "emerald";
 
-export type EngineerPoseId =
-  | "inspect_console"
-  | "point_xdp_gate"
-  | "guide_fastpath"
-  | "approve_lock";
+export type TurretActorModeId =
+  | "verifier_calibrate"
+  | "xdp_intercept_overdrive"
+  | "af_xdp_escort"
+  | "sub_us_harmonic_lock";
 
 export interface KernelPhaseSpec {
   readonly id: KernelActivityPhaseId;
@@ -30,7 +30,7 @@ export interface KernelPhaseSpec {
   readonly afXdpRailSpeed: number;
   readonly afXdpRailGlow: number;
   readonly stabilityHaloIntensity: number;
-  readonly engineerPose: EngineerPoseId;
+  readonly turretMode: TurretActorModeId;
   readonly consoleAccentHex: number;
   readonly dropRateMpps: number;
   readonly latencyUs: number;
@@ -46,17 +46,17 @@ export const KERNEL_ACTIVITY_PHASES: readonly KernelPhaseSpec[] = [
     accent: "amber",
     labelEn: "eBPF Verify",
     labelVi: "Kiểm Chứng Bytecode eBPF",
-    statusEn: "Golden bytecode verifier scanning DAG safety (0 infinite loops)",
-    statusVi: "Tia vàng kiểm chứng bytecode eBPF an toàn (0 vòng lặp vô hạn)",
+    statusEn: "Overhead golden Verifier scanner verifying BPF DAG safety (0 infinite loops)",
+    statusVi: "Đầu quét Verifier vàng kiểm chứng đồ thị DAG eBPF an toàn (0 vòng lặp vô hạn)",
     telemetryTagEn: "DAG SAFE · 0 LOOPS",
     telemetryTagVi: "DAG AN TOÀN · 0 LẶP",
     verifierBeamIntensity: 1.0,
-    xdpShieldPower: 0.32,
-    synFloodBurstScale: 0.24,
+    xdpShieldPower: 0.48,
+    synFloodBurstScale: 0.42,
     afXdpRailSpeed: 1.15,
-    afXdpRailGlow: 0.36,
+    afXdpRailGlow: 0.42,
     stabilityHaloIntensity: 0.16,
-    engineerPose: "inspect_console",
+    turretMode: "verifier_calibrate",
     consoleAccentHex: 0xf59e0b,
     dropRateMpps: 12.4,
     latencyUs: 1.4,
@@ -70,17 +70,17 @@ export const KERNEL_ACTIVITY_PHASES: readonly KernelPhaseSpec[] = [
     accent: "crimson",
     labelEn: "XDP 40M Drop",
     labelVi: "Chặn DDoS 40 Mpps tại NIC",
-    statusEn: "Crimson SYN-flood deflected at NIC driver XDP_DROP (40 Mpps, 0% CPU)",
-    statusVi: "Lũ SYN đỏ bị chặn tức thì tại khiên XDP_DROP (40 Mpps, 0% CPU)",
+    statusEn: "Dual XDP optical turrets deflecting 40 Mpps SYN-flood before sk_buff (0% CPU)",
+    statusVi: "Tháp quang XDP kép đánh chặn lũ SYN 40 Mpps trước tầng sk_buff (0% CPU)",
     telemetryTagEn: "40.0 MPPS · 0% CPU",
     telemetryTagVi: "40.0 MPPS · 0% CPU",
-    verifierBeamIntensity: 0.22,
+    verifierBeamIntensity: 0.26,
     xdpShieldPower: 1.0,
     synFloodBurstScale: 1.55,
     afXdpRailSpeed: 1.35,
-    afXdpRailGlow: 0.55,
+    afXdpRailGlow: 0.58,
     stabilityHaloIntensity: 0.24,
-    engineerPose: "point_xdp_gate",
+    turretMode: "xdp_intercept_overdrive",
     consoleAccentHex: 0xf43f5e,
     dropRateMpps: 40.0,
     latencyUs: 0.85,
@@ -94,17 +94,17 @@ export const KERNEL_ACTIVITY_PHASES: readonly KernelPhaseSpec[] = [
     accent: "cyan",
     labelEn: "AF_XDP Bypass",
     labelVi: "Tăng Tốc Zero-Copy",
-    statusEn: "Authorized cyan frames accelerate via zero-copy DMA skipping sk_buff",
-    statusVi: "Khung mạng xanh vượt tốc DMA Zero-Copy bỏ qua cấp phát sk_buff",
+    statusEn: "Cyan-gold AF_XDP DMA shuttle carts accelerating zero-copy frames past sk_buff",
+    statusVi: "Xe thoi DMA AF_XDP lam-vàng vượt tốc khung mạng zero-copy bỏ qua sk_buff",
     telemetryTagEn: "ZERO-COPY DMA · 0 SKB",
     telemetryTagVi: "ZERO-COPY DMA · 0 SKB",
-    verifierBeamIntensity: 0.34,
-    xdpShieldPower: 0.65,
+    verifierBeamIntensity: 0.36,
+    xdpShieldPower: 0.68,
     synFloodBurstScale: 0.35,
     afXdpRailSpeed: 2.65,
     afXdpRailGlow: 1.0,
     stabilityHaloIntensity: 0.38,
-    engineerPose: "guide_fastpath",
+    turretMode: "af_xdp_escort",
     consoleAccentHex: 0x22d3ee,
     dropRateMpps: 18.2,
     latencyUs: 0.62,
@@ -118,17 +118,17 @@ export const KERNEL_ACTIVITY_PHASES: readonly KernelPhaseSpec[] = [
     accent: "emerald",
     labelEn: "Sub-us Lock",
     labelVi: "Độ Trễ Dưới 1 Micro-Giây",
-    statusEn: "Emerald stability halo locked: sub-microsecond latency & 0% loss",
-    statusVi: "Vòng ổn định lục bảo khóa pha: độ trễ <1us và 0% mất gói",
+    statusEn: "XDP turrets, Verifier gantry & DMA shuttles phase-locked at 0.48 us & 0% loss",
+    statusVi: "Tháp quang XDP, dàn quét Verifier & xe thoi DMA khóa pha 0.48 us và 0% mất gói",
     telemetryTagEn: "0.48 US · 0% LOSS",
     telemetryTagVi: "0.48 US · 0% MẤT GÓI",
-    verifierBeamIntensity: 0.28,
-    xdpShieldPower: 0.78,
-    synFloodBurstScale: 0.22,
+    verifierBeamIntensity: 0.32,
+    xdpShieldPower: 0.8,
+    synFloodBurstScale: 0.24,
     afXdpRailSpeed: 1.85,
-    afXdpRailGlow: 0.82,
+    afXdpRailGlow: 0.84,
     stabilityHaloIntensity: 1.0,
-    engineerPose: "approve_lock",
+    turretMode: "sub_us_harmonic_lock",
     consoleAccentHex: 0x10b981,
     dropRateMpps: 8.6,
     latencyUs: 0.48,
@@ -156,7 +156,7 @@ export interface KernelChoreographyFrame {
   readonly afXdpRailSpeed: number;
   readonly afXdpRailGlow: number;
   readonly stabilityHaloIntensity: number;
-  readonly engineerPose: EngineerPoseId;
+  readonly turretMode: TurretActorModeId;
   readonly consoleAccentHex: number;
   readonly phaseProgress01: number;
 }
@@ -313,7 +313,7 @@ export function computeKernelChoreographyFrame(
     afXdpRailSpeed,
     afXdpRailGlow,
     stabilityHaloIntensity,
-    engineerPose: curSpec.engineerPose,
+    turretMode: curSpec.turretMode,
     consoleAccentHex: curSpec.consoleAccentHex,
     phaseProgress01,
   };

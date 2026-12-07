@@ -217,17 +217,21 @@ describe("Wave 19G Zero-Lag Bundle, Shadow/Bloom, React INP, Guided Tour & Web A
   });
 
   describe("4. 4-Stop Guided Cinematic Camera Tour Math", () => {
-    it("defines 4 domain-authentic bilingual camera stops linked to choreography phases", () => {
+    it("defines 4 domain-authentic non-human bilingual camera stops linked to choreography phases", () => {
       expect(GUIDED_TOUR_STOPS).toHaveLength(4);
       expect(GUIDED_TOUR_STOPS.map((s) => s.id)).toEqual([
-        "engineer_console",
+        "xdp_turret_console",
         "nic_xdp_gate",
         "verifier_sockmap",
         "pipeline_overview",
       ]);
+      expect(GUIDED_TOUR_STOPS[0].titleEn).toContain("XDP Optical Interceptor Turret");
       for (const stop of GUIDED_TOUR_STOPS) {
         expect(stop.titleEn.length).toBeGreaterThan(10);
         expect(stop.titleVi.length).toBeGreaterThan(10);
+        expect(`${stop.titleEn} ${stop.captionEn} ${stop.titleVi} ${stop.captionVi}`).not.toMatch(
+          /Engineer|Kỹ Sư/i,
+        );
         expect(stop.glideDurationSec).toBeGreaterThan(0.5);
         expect(stop.dwellDurationSec).toBeGreaterThan(2.0);
       }

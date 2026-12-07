@@ -11,7 +11,7 @@ Khi mở ứng dụng, toàn bộ sân khấu phần cứng 3D và thanh điều
 - **Thanh tiêu đề (`studio-topbar`):**
   - Bên trái: Tên hệ thống `STRATOS EBPF MESH` cùng nhãn phân hệ kernel.
   - Bên phải: Chip trạng thái datapath (`eBPF SOCKMAP` màu xanh chanh hoặc `ISTIO SIDECAR` màu tím), chip trạng thái lũ DDoS (`SYN FLOOD 25M` hoặc `INGRESS NOMINAL`), huy hiệu đồng bộ `PY==TS PARITY`, nút chuyển ngôn ngữ **`EN | VI`** (tự lưu vào `localStorage` khóa `stratos_locale`), nút mở tài liệu **`DOCS & TECH` / `TÀI LIỆU`** và nút **`?`** mở bảng phím tắt nhanh.
-- **Cột trái (Sân khấu 3D `KernelPipeline3D`):** Hiển thị toàn cảnh card mạng `400GbE QSFP-DD`, khiên `XDP_DROP`, cầu đồng `eBPF Sockmap`, hầm `iptables + Envoy`, tủ K8s Pod Socket Rack và kỹ sư vận hành 3D cùng trạm kiểm chứng eBPF.
+- **Cột trái (Sân khấu 3D `KernelPipeline3D`):** Hiển thị toàn cảnh card mạng `400GbE QSFP-DD`, cặp tháp quang đánh chặn `XDP_DROP`, khiên lăng kính lục bảo, đầu quét `eBPF Verifier` di động, xe thoi `AF_XDP DMA`, cầu đồng `eBPF Sockmap`, hầm `iptables + Envoy`, tủ K8s Pod Socket Rack và trạm kiểm chứng eBPF.
 - **Cột phải (`hero-control-rail`):** 4 ô KPI trực tiếp (`Active P99`, `Cluster RAM Saved`, `Packet Drop Cost`, `Pod CPU Under Flood`) cùng các nhóm điều khiển chế độ mesh, lưu lượng DDoS, góc máy camera, ánh sáng phòng lab và quy mô cụm Kubernetes.
 
 ---
@@ -23,7 +23,7 @@ Khi mở ứng dụng, toàn bộ sân khấu phần cứng 3D và thanh điều
 2. **Phóng to / Thu nhỏ an toàn trang (Modifier Zoom):** Giữ phím **`Ctrl`**, **`Alt`** hoặc **`Cmd`** kết hợp cuộn con lăn chuột để zoom 3D (`0.62x – 1.42x`). Cuộn chuột thông thường không giữ phím bổ trợ sẽ cuộn trang mượt mà xuống khu vực Deep Workbench mà không bị kẹt màn hình.
 3. **Thanh công cụ góc trên bên phải sân khấu 3D:** Bấm **`+`**, **`-`** để phóng to/thu nhỏ từng nấc, **`PAUSE` / `DỪNG`** để tạm dừng hoạt cảnh, và **`RESET` / `ĐẶT LẠI`** để đưa camera về góc nhìn chuẩn `Hero Bench`.
 4. **4 Góc máy cài sẵn (Camera Presets):**
-   - **`Hero Bench` (`hero`):** Toàn cảnh 3/4 nhìn rõ kỹ sư 3D, bảng điều khiển và toàn bộ đường ống NIC-đến-Pod.
+   - **`Hero Bench` (`hero`):** Toàn cảnh 3/4 nhìn rõ cặp tháp quang đánh chặn XDP, trạm điều khiển Verifier, xe thoi DMA AF_XDP và toàn bộ đường ống NIC-đến-Pod.
    - **`XDP Cutaway` (`xdp_cutaway`):** Cận cảnh lăng kính `XDP_DROP` và kích hoạt mặt cắt `SectionCutawayGLSL` soi sâu vòng DMA RX-Ring.
    - **`Sockmap Macro` (`sockmap_macro`):** Cận cảnh so sánh trực diện cầu đồng `eBPF Sockmap` bên trên với hầm mê cung `iptables + Envoy` chìm bên dưới.
    - **`Top-Down PCB` (`top_down`):** Góc nhìn thẳng từ trên xuống toàn bộ cấu trúc đường mạch đồng đa lớp.
@@ -42,7 +42,7 @@ Di chuột lên bất kỳ cụm phần cứng nào trên sân khấu để xem 
 | **eBPF Sockmap Bridge (`sockmap_bridge`)** | Kích hoạt đường nhanh Zero-Copy `sk_msg` (`0.18 ms` P99) và đưa camera tới `Sockmap Macro` |
 | **Legacy iptables + Envoy Trench (`legacy_labyrinth`)** | Chuyển sang chế độ `Istio Sidecar` (`2.41 ms` P99, `6` buffer copies) và soi hầm nghẽn cổ chai |
 | **K8s Pod Socket Rack (`pod_terminals`)** | Bật hoặc tắt nhanh trận lũ `25.0 Mpps` TCP SYN-Flood trên cổng 400GbE |
-| **Kernel Systems Engineer & Console (`kernel_engineer`)** | Trả camera về góc `Hero` và cập nhật nhật ký trạm điều khiển `eBPF Verifier & XDP_RX_RING` |
+| **XDP Optical Turrets & Verifier Console (`xdp_turret_console`)** | Kích hoạt chế độ eBPF + chuyển camera sang `XDP Cutaway` soi cận cảnh cặp tháp quang và trạm điều khiển `eBPF Verifier` |
 
 ---
 
@@ -50,10 +50,10 @@ Di chuột lên bất kỳ cụm phần cứng nào trên sân khấu để xem 
 
 Ở cạnh dưới sân khấu 3D là thanh điều phối **`living-pipeline-bar`** chạy theo `kernelActivityDirector.ts` (mặc định bật `AUTO ON`, tự động chuyển tuần tự mỗi `7.5` giây một pha, trọn chu kỳ `30` giây):
 
-1. **`01 eBPF Verify` (`ebpf_verify` — Màu hổ phách / Amber):** Kỹ sư kiểm tra trạm điều khiển (`inspect_console`), dàn quét laser vàng rà qua chip BPF Silicon Die xác nhận đồ thị DAG an toàn (`0` vòng lặp vô hạn, stack `<= 512B`).
-2. **`02 XDP 40M Drop` (`xdp_40m_drop` — Màu đỏ thẫm / Crimson):** Kỹ sư chỉ tay thẳng về cổng chắn (`point_xdp_gate`), luồng SYN-Flood đỏ dội mạnh `40.0 Mpps` và vỡ vụn trên khiên lục bảo `XDP_DROP` với `0%` tải Pod CPU.
-3. **`03 AF_XDP Bypass` (`af_xdp_bypass` — Màu lam / Cyan):** Kỹ sư dẫn hướng dọc đường ray tăng tốc (`guide_fastpath`), các khung Ethernet cyan và 18 chevron tăng vận tốc gấp `2.65x` qua DMA Zero-Copy không cấp phát `sk_buff`.
-4. **`04 Sub-us Lock` (`sub_us_lock` — Màu lục bảo / Emerald):** Kỹ sư chuyển thế xác nhận ổn định (`approve_lock`), hai vòng hào quang lục bảo sáng rực trên pipeline và console, khóa độ trễ `0.48 us` và `0%` mất gói.
+1. **`01 eBPF Verify` (`ebpf_verify` — Màu hổ phách / Amber):** Cặp tháp quang hiệu chuẩn đường ngắm (`verifier_calibrate`), đầu quét laser Verifier vàng lướt 2 trục trên chip BPF Silicon Die xác nhận đồ thị DAG an toàn (`0` vòng lặp vô hạn, stack `<= 512B`).
+2. **`02 XDP 40M Drop` (`xdp_40m_drop` — Màu đỏ thẫm / Crimson):** Cặp tháp quang XDP vào chế độ đánh chặn quá tải (`xdp_intercept_overdrive`), xoay nòng bắn tia laser lục bảo giật nòng tiêu diệt luồng SYN-Flood `40.0 Mpps` cùng khiên `XDP_DROP` với `0%` tải Pod CPU.
+3. **`03 AF_XDP Bypass` (`af_xdp_bypass` — Màu lam / Cyan):** Cặp tháp quang giữ chế độ hộ tống biên (`af_xdp_escort`), đoàn xe thoi DMA AF_XDP lam-vàng và 18 chevron tăng vận tốc gấp `2.65x` qua DMA Zero-Copy không cấp phát `sk_buff`.
+4. **`04 Sub-us Lock` (`sub_us_lock` — Màu lục bảo / Emerald):** Toàn bộ tháp quang và dàn quét khóa pha hài hòa (`sub_us_harmonic_lock`), hai vòng hào quang lục bảo sáng rực trên pipeline và console, khóa độ trễ `0.48 us` và `0%` mất gói.
 
 - Bấm bất kỳ nút pha **`01 – 04`** nào để chuyển ngay tới pha đó và tự động tạm khóa vòng quay (tắt `AUTO`) nhằm quan sát chi tiết.
 - Bấm nút **`AUTO ON / AUTO OFF`** để bật lại hoặc tạm dừng chu trình tự động.
